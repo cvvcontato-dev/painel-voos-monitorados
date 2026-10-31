@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { X, Copy, Check, MessageCircle, Plus, Link as LinkIcon, User, CreditCard, Sparkles, AlertCircle, Percent } from 'lucide-react';
+import { X, Copy, Check, MessageCircle, Plus, Link as LinkIcon, User, CreditCard, Sparkles, AlertCircle, Percent, Calculator } from 'lucide-react';
 import useBackClose from '../hooks/useBackClose';
 import { getSellers, addSeller } from '../api/voucherClient';
 
@@ -44,6 +44,7 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
   // Condição de Pagamento
   const [paymentStatus, setPaymentStatus] = useState('paid'); // 'paid' | 'pending'
   const [totalAmount, setTotalAmount] = useState('');
+  const [isTotalManual, setIsTotalManual] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('');
   const [paymentLink, setPaymentLink] = useState('');
 
@@ -116,6 +117,8 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
     setItemAmount('');
     setTaxAmount('');
     setUseCustomDetails(false);
+    setTotalAmount('');
+    setIsTotalManual(false);
 
     setCopied(false);
   }, [isOpen, voucher]);
@@ -143,6 +146,83 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
 
     return lines.join('\n');
   }, [useCustomDetails, customDetails, itemType, paxCount, itemAmount, taxAmount, hasDiscount, discountPercent, discountAmount]);
+
+  // Funções utilitárias para conversão de moeda
+  const parseBRL = (val) => {
+    if (typeof val === 'number') return isNaN(val) ? 0 : val;
+    if (!val || typeof val !== 'string') return 0;
+    let clean = val.replace(/[R$\s]/g, '').trim();
+    if (!clean) return 0;
+
+    if (clean.includes(',') && clean.includes('.')) {
+      const lastComma = clean.lastIndexOf(',');
+      const lastDot = clean.lastIndexOf('.');
+      if (lastComma > lastDot) {
+        clean = clean.replace(/\./g, '').replace(',', '.');
+      } else {
+        clean = clean.replace(/,/g, '');
+      }
+    } else if (clean.includes(',')) {
+      clean = clean.replace(',', '.');
+    } else if (clean.includes('.')) {
+      const parts = clean.split('.');
+      if (parts.length > 2) {
+        clean = clean.replace(/\./g, '');
+      } else if (parts[1]?.length === 3 && parseInt(parts[0], 10) > 0) {
+        clean = clean.replace('.', '');
+      }
+    }
+
+    const num = parseFloat(clean);
+    return isNaN(num) ? 0 : num;
+  };
+
+  const formatBRL = (num) => {
+    if (num === null || num === undefined || isNaN(num)) return '';
+    return num.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  // Sugestão de valor de desconto calculado a partir do percentual
+  const suggestedDiscount = useMemo(() => {
+    if (!hasDiscount || !discountPercent) return '';
+    const itemVal = parseBRL(itemAmount);
+    const taxVal = parseBRL(taxAmount);
+    const base = itemVal + taxVal;
+    if (base <= 0) return '';
+    const rawPct = discountPercent.replace(/[^0-9.,]/g, '').replace(',', '.');
+    const pctNum = parseFloat(rawPct);
+    if (isNaN(pctNum) || pctNum <= 0) return '';
+    const calc = base * (pctNum / 100);
+    return formatBRL(calc);
+  }, [hasDiscount, discountPercent, itemAmount, taxAmount]);
+
+  // Sugestão da soma total: (Voo/Pacote + Impostos, taxas e encargos - Desconto por forma de pagamento)
+  const suggestedTotal = useMemo(() => {
+    const itemVal = parseBRL(itemAmount);
+    const taxVal = parseBRL(taxAmount);
+
+    let discVal = 0;
+    if (hasDiscount) {
+      if (discountAmount && discountAmount.trim()) {
+        discVal = Math.abs(parseBRL(discountAmount));
+      } else if (suggestedDiscount) {
+        discVal = parseBRL(suggestedDiscount);
+      }
+    }
+
+    if (itemVal > 0 || taxVal > 0) {
+      const sum = Math.max(0, itemVal + taxVal - discVal);
+      return formatBRL(sum);
+    }
+    return '';
+  }, [itemAmount, taxAmount, hasDiscount, discountAmount, suggestedDiscount]);
+
+  // Se o usuário ainda não editou o Valor Total manualmente, aplica a sugestão automaticamente
+  useEffect(() => {
+    if (!isTotalManual && suggestedTotal) {
+      setTotalAmount(suggestedTotal);
+    }
+  }, [suggestedTotal, isTotalManual]);
 
   // Constrói o bloco de localizador
   const locatorBlock = useMemo(() => {
@@ -491,14 +571,26 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">
-                            Valor do desconto (R$)
-                          </label>
+                          <div className="flex items-center justify-between mb-0.5">
+                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                              Valor do desconto (R$)
+                            </label>
+                            {suggestedDiscount && !discountAmount && (
+                              <button
+                                type="button"
+                                onClick={() => setDiscountAmount(suggestedDiscount)}
+                                className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                                title="Aplicar valor calculado pelo percentual"
+                              >
+                                Usar R$ {suggestedDiscount}
+                              </button>
+                            )}
+                          </div>
                           <input
                             type="text"
                             value={discountAmount}
                             onChange={e => setDiscountAmount(e.target.value)}
-                            placeholder="Ex: 175,35"
+                            placeholder={suggestedDiscount ? `Ex: ${suggestedDiscount}` : "Ex: 175,35"}
                             className="w-full px-2.5 py-1 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100"
                           />
                         </div>
@@ -553,14 +645,43 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">
-                    Valor Total (R$)
-                  </label>
+                  <div className="flex items-center justify-between mb-0.5">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Valor Total (R$)
+                    </label>
+                    {suggestedTotal && (
+                      totalAmount === suggestedTotal ? (
+                        <span
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 px-1.5 py-0.5 rounded-md"
+                          title="Soma calculada automaticamente (Voo/Pacote + Impostos - Desconto)"
+                        >
+                          <Sparkles className="w-2.5 h-2.5" />
+                          Soma calculada
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTotalAmount(suggestedTotal);
+                            setIsTotalManual(false);
+                          }}
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-800/60 px-1.5 py-0.5 rounded-md transition-colors cursor-pointer"
+                          title="Clique para aplicar a soma de sugestão"
+                        >
+                          <Calculator className="w-2.5 h-2.5" />
+                          Sugerir soma: R$ {suggestedTotal} (aplicar)
+                        </button>
+                      )
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={totalAmount}
-                    onChange={e => setTotalAmount(e.target.value)}
-                    placeholder="Ex: 5.669,65"
+                    onChange={e => {
+                      setTotalAmount(e.target.value);
+                      setIsTotalManual(true);
+                    }}
+                    placeholder={suggestedTotal ? `Ex: ${suggestedTotal}` : "Ex: 5.669,65"}
                     className="w-full px-3 py-1.5 text-base md:text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100"
                   />
                 </div>
