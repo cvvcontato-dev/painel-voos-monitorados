@@ -12,6 +12,7 @@ const { renderPackageFlightPdf } = require('../services/voucherRenderer');
 const { sendPackageEmail } = require('../services/notifier');
 const { sign: signVoucherToken } = require('../helpers/voucherToken');
 const { renderPackagePage } = require('../helpers/packagePage');
+const { uploadLimiter, aiLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
@@ -26,7 +27,7 @@ function audit(packageId, userId, action, details, sourceHash) {
 
 const uploadMulti = upload.array('files', 12);
 
-router.post('/', uploadMulti, async (req, res) => {
+router.post('/', uploadLimiter, aiLimiter, uploadMulti, async (req, res) => {
   const files = req.files || [];
   let kinds = req.body?.kinds; if (typeof kinds === 'string') kinds = [kinds]; kinds = Array.isArray(kinds) ? kinds : [];
   if (files.length !== kinds.length) return res.status(400).json({ error: 'files e kinds precisam ter o mesmo tamanho' });

@@ -9,12 +9,13 @@ const { validate, stripInternal } = require('../services/promoValidator');
 const { buildMessage } = require('../services/whatsappMessage');
 const { renderImage } = require('../services/promoRenderer');
 const { listBackgrounds } = require('../services/backgroundResolver');
+const { aiLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-router.post('/extract', upload.single('print'), async (req, res) => {
+router.post('/extract', aiLimiter, upload.single('print'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Arquivo "print" é obrigatório' });
   try {
     const { promo_id, dir } = ws.create();
@@ -53,7 +54,7 @@ router.post('/render-message', (req, res) => {
   return res.json({ message_text: buildMessage(stripInternal(normalize(promotion))) });
 });
 
-router.post('/render-image', async (req, res) => {
+router.post('/render-image', aiLimiter, async (req, res) => {
   const { promotion, background_choice } = req.body || {};
   if (!promotion || !UUID_RE.test(promotion.promo_id || '')) return res.status(400).json({ error: 'promotion.promo_id inválido' });
   try {

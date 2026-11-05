@@ -14,6 +14,7 @@ const { sign: signVoucherToken } = require('../helpers/voucherToken');
 const { combineVouchers } = require('../services/voucherCombiner');
 const { extractAndValidate, saveVoucher } = require('../helpers/voucherStore');
 const pdfStore = require('../services/voucherPdfStore');
+const { uploadLimiter, aiLimiter, exportLimiter } = require('../middleware/rateLimiter');
 
 const renderBaseUrl = () => process.env.PUBLIC_BASE_URL || `http://localhost:${process.env.PORT || 3000}`;
 
@@ -41,7 +42,7 @@ function audit(voucherId, userId, action, details, sourceHash) {
   );
 }
 
-router.post('/', upload.single('file'), async (req, res) => {
+router.post('/', uploadLimiter, aiLimiter, upload.single('file'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'arquivo obrigatório (campo "file")' });
   try {
     const unified = await extractAndValidate(req.file);
@@ -59,7 +60,7 @@ router.post('/', upload.single('file'), async (req, res) => {
 // Combine: 2 a 8 arquivos no campo 'files', 2 a 8 roles no campo 'roles' (pareados por índice)
 const uploadMulti = upload.array('files', 8);
 
-router.post('/combine', uploadMulti, async (req, res) => {
+router.post('/combine', uploadLimiter, aiLimiter, uploadMulti, async (req, res) => {
   const files = req.files || [];
   let roles = req.body?.roles;
   if (typeof roles === 'string') roles = [roles];
@@ -254,7 +255,7 @@ router.get('/:id', (req, res) => {
   );
 });
 
-router.get('/:id/export', async (req, res) => {
+router.get('/:id/export', exportLimiter, async (req, res) => {
   const format = (req.query.format || 'pdf').toLowerCase();
   if (!['pdf', 'png'].includes(format)) return res.status(400).json({ error: 'format inválido' });
   db.get(`SELECT id, unified_json FROM vouchers WHERE id = ? AND user_id = ?`, [req.params.id, req.session.userId], async (err, row) => {

@@ -1,6 +1,7 @@
 const express = require('express');
 const multer = require('multer');
 const library = require('../services/backgroundLibrary');
+const { uploadLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: library.MAX_BYTES } });
@@ -67,7 +68,7 @@ router.get('/file/:filename', (req, res) => {
 });
 
 // POST /api/promo-backgrounds — upload (multipart: image, destination, make_default)
-router.post('/', (req, res) => {
+router.post('/', uploadLimiter, (req, res) => {
   upload.single('image')(req, res, async (uploadErr) => {
     if (uploadErr) {
       if (uploadErr.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'Imagem acima de 8 MB.' });
@@ -87,7 +88,7 @@ router.post('/', (req, res) => {
 });
 
 // POST /api/promo-backgrounds/from-url — salva no banco uma foto sugerida pelo Pexels
-router.post('/from-url', async (req, res) => {
+router.post('/from-url', uploadLimiter, async (req, res) => {
   const { destination, url, make_default } = req.body || {};
   try {
     const buffer = await downloadPexelsImage(url);

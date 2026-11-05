@@ -48,6 +48,8 @@ const boardingPassesRouter = require('./routes/boardingPasses');
 const shortLinkRouter = require('./routes/shortLink');
 const dashboardRouter = require('./routes/dashboard');
 const { startJob: startBoardingPassRetention } = require('./services/boardingPassRetention');
+const helmet = require('helmet');
+const { publicLimiter } = require('./middleware/rateLimiter');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -55,6 +57,14 @@ const PORT = process.env.PORT || 3000;
 if (process.env.NODE_ENV === 'production') {
     app.set('trust proxy', 1);
 }
+
+// Cabeçalhos de segurança HTTP com Helmet
+app.use(helmet({
+    contentSecurityPolicy: false, // Desativado para compatibilidade com SPA React, estilos inline e Vite
+    crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' }, // Permite carregar imagens estáticas e fundos
+    frameguard: { action: 'sameorigin' } // Permite o iframe interno de preview de vouchers
+}));
 
 app.use(cors({
     origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
@@ -82,10 +92,10 @@ app.use(session({
 
 // Public hosted itinerary page (HMAC-signed token, no login required).
 // Mounted BEFORE any /api auth — clients click the link from the e-mail.
-app.use('/itinerario', itinerarioRouter);
-app.use('/pacote', pacoteRouter);
+app.use('/itinerario', publicLimiter, itinerarioRouter);
+app.use('/pacote', publicLimiter, pacoteRouter);
 // Link curto do cartão de embarque (público; redireciona para o link da cia).
-app.use('/c', shortLinkRouter);
+app.use('/c', publicLimiter, shortLinkRouter);
 
 // 1. CSRF middleware for all /api routes
 app.use('/api', csrfMiddleware);
