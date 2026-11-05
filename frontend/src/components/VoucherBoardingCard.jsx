@@ -1,5 +1,6 @@
 import React from 'react';
 import { Plane, User, Calendar, Hash } from 'lucide-react';
+import { usePrivacy } from '../hooks/usePrivacy';
 
 const CARRIER_STYLES = {
   azul: {
@@ -43,11 +44,14 @@ function formatDateShort(dateStr) {
 }
 
 export default function VoucherBoardingCard({ voucher, isSelected, onClick }) {
+  const { enabled: privacyOn, pseudonym } = usePrivacy();
   const carrierKey = (voucher.carrier || '').toLowerCase();
   const carrierInfo = CARRIER_STYLES[carrierKey] || CARRIER_STYLES.default;
   const route = voucher.route || '';
-  const passenger = voucher.passenger || '';
-  const locator = voucher.locator || '';
+  const rawPassenger = voucher.passenger || '';
+  const passenger = privacyOn && rawPassenger ? pseudonym(rawPassenger) : rawPassenger;
+  const rawLocator = voucher.locator || '';
+  const locator = privacyOn && rawLocator ? '••••••' : rawLocator;
   const dateFormatted = formatDateShort(voucher.departureDate || voucher.created_at);
 
   const routeParts = route && (/[→\->]/.test(route) ? route.split(/[→\->]/).map(s => s.trim()).filter(Boolean) : null);
@@ -116,7 +120,7 @@ export default function VoucherBoardingCard({ voucher, isSelected, onClick }) {
             {passenger ? (
               <>
                 <User className="w-3 h-3 text-slate-400 shrink-0" />
-                <span className="truncate font-semibold text-slate-700 dark:text-slate-300">
+                <span className={`truncate font-semibold ${privacyOn ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-700 dark:text-slate-300'}`}>
                   {passenger}
                 </span>
               </>
@@ -127,7 +131,11 @@ export default function VoucherBoardingCard({ voucher, isSelected, onClick }) {
 
           <div className="flex items-center gap-2 shrink-0">
             {locator && (
-              <span className="font-mono text-[10.5px] font-bold text-indigo-600 dark:text-indigo-400 bg-blue-50/80 dark:bg-slate-700/60 px-1.5 py-0.5 rounded border border-blue-100 dark:border-slate-600">
+              <span className={`font-mono text-[10.5px] font-bold px-1.5 py-0.5 rounded border ${
+                privacyOn
+                  ? 'text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 tracking-widest'
+                  : 'text-indigo-600 dark:text-indigo-400 bg-blue-50/80 dark:bg-slate-700/60 border-blue-100 dark:border-slate-600'
+              }`}>
                 {locator}
               </span>
             )}

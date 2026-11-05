@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useForm, useFieldArray } from 'react-hook-form';
 import {
-  UploadCloud, FileText, Save, Download, Trash2, Plus, X, RefreshCw, Settings as SettingsIcon, ChevronDown, ChevronUp, Mail, Camera, Link2, Check, MessageCircle, Ticket
+  UploadCloud, FileText, Save, Download, Trash2, Plus, X, RefreshCw, Settings as SettingsIcon, ChevronDown, ChevronUp, Mail, Camera, Link2, Check, MessageCircle, Ticket, EyeOff
 } from 'lucide-react';
 import * as api from '../api/voucherClient';
 import useBackClose from '../hooks/useBackClose';
+import { usePrivacy } from '../hooks/usePrivacy';
 import WhatsAppMessageModal from './WhatsAppMessageModal';
 import SmartProcessingModal from './SmartProcessingModal';
 import useSmartProgress from '../hooks/useSmartProgress';
@@ -28,6 +29,7 @@ function newItemId() {
 }
 
 export default function VouchersTab({ showToast }) {
+  const { enabled: privacyOn } = usePrivacy();
   const [list, setList] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [current, setCurrent] = useState(null);
@@ -104,6 +106,13 @@ export default function VouchersTab({ showToast }) {
   const trips = useFieldArray({ control, name: 'trips' });
 
   useEffect(() => { refresh(); loadSettings(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Recarrega o iframe de preview ao alternar o modo de privacidade ou trocar de voucher
+  useEffect(() => {
+    if (selectedId && iframeRef.current) {
+      iframeRef.current.src = `/voucher-preview/${selectedId}?${privacyOn ? 'privacy=1&' : ''}ts=${Date.now()}`;
+    }
+  }, [privacyOn, selectedId]);
 
   async function loadSettings() {
     try {
@@ -605,6 +614,11 @@ export default function VouchersTab({ showToast }) {
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2">
               <FileText className="w-4 h-4" /> Vouchers ({list.length})
+              {privacyOn && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800/60 px-2 py-0.5 rounded-full ml-1">
+                  <EyeOff className="w-3 h-3" /> Dados ocultados
+                </span>
+              )}
             </h3>
             <button
               onClick={refresh}
@@ -645,11 +659,22 @@ export default function VouchersTab({ showToast }) {
         {current && !loading && (
           <form onSubmit={handleSubmit(onSave)} className="space-y-4">
             <div className={sectionCls}>
-              <h4 className="font-semibold text-slate-800 dark:text-slate-200 mb-3 text-sm">Reserva</h4>
+              <div className="flex items-center justify-between mb-3">
+                <h4 className="font-semibold text-slate-800 dark:text-slate-200 text-sm">Reserva</h4>
+                {privacyOn && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800/60 px-2 py-0.5 rounded-full">
+                    <EyeOff className="w-3 h-3" /> Modo privacidade ativo
+                  </span>
+                )}
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className={labelCls}>Localizador</label>
-                  <input {...register('reservation.locator')} className={inputCls} />
+                  <input
+                    {...register('reservation.locator')}
+                    type={privacyOn ? 'password' : 'text'}
+                    className={`${inputCls} ${privacyOn ? 'tracking-widest font-mono' : ''}`}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Status</label>
@@ -661,13 +686,20 @@ export default function VouchersTab({ showToast }) {
             <div className={sectionCls}>
               <div className="flex items-center justify-between mb-3">
                 <h4 className="font-semibold text-slate-800 dark:text-slate-200 text-sm">Passageiros</h4>
-                <button
-                  type="button"
-                  onClick={() => passengers.append({ order: passengers.fields.length + 1, name: '', type: 'adulto' })}
-                  className="inline-flex items-center gap-1 text-xs px-2 py-1 min-h-[44px] md:min-h-0 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" /> adicionar
-                </button>
+                <div className="flex items-center gap-2">
+                  {privacyOn && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800/60 px-2 py-0.5 rounded-full">
+                      <EyeOff className="w-3 h-3" /> Nomes ocultados
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => passengers.append({ order: passengers.fields.length + 1, name: '', type: 'adulto' })}
+                    className="inline-flex items-center gap-1 text-xs px-2 py-1 min-h-[44px] md:min-h-0 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" /> adicionar
+                  </button>
+                </div>
               </div>
               {passengers.fields.length === 0 && (
                 <p className="text-xs text-slate-500 dark:text-slate-400">Nenhum passageiro.</p>
@@ -680,7 +712,12 @@ export default function VouchersTab({ showToast }) {
                       type="number"
                       className={`${inputCls} w-16`}
                     />
-                    <input {...register(`passengers.${i}.name`)} className={`${inputCls} flex-1 min-w-[10rem] md:min-w-[auto]`} placeholder="Nome completo" />
+                    <input
+                      {...register(`passengers.${i}.name`)}
+                      type={privacyOn ? 'password' : 'text'}
+                      className={`${inputCls} flex-1 min-w-[10rem] md:min-w-[auto] ${privacyOn ? 'tracking-wider font-mono' : ''}`}
+                      placeholder={privacyOn ? '••••••••' : 'Nome completo'}
+                    />
                     <select {...register(`passengers.${i}.type`)} className={`${inputCls} w-32`}>
                       <option value="adulto">adulto</option>
                       <option value="crianca">criança</option>
@@ -834,7 +871,7 @@ export default function VouchersTab({ showToast }) {
           {selectedId ? (
             <iframe
               ref={iframeRef}
-              src={`/voucher-preview/${selectedId}`}
+              src={`/voucher-preview/${selectedId}${privacyOn ? '?privacy=1' : ''}`}
               className="w-full h-full border-0"
               title="Preview do voucher"
             />
