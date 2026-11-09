@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { X, Copy, Check, MessageCircle, Plus, Link as LinkIcon, User, CreditCard, Sparkles, AlertCircle, Percent, Calculator } from 'lucide-react';
+import { X, Copy, Check, MessageCircle, Plus, Link as LinkIcon, User, CreditCard, Sparkles, AlertCircle, Percent, Calculator, Trash2 } from 'lucide-react';
 import useBackClose from '../hooks/useBackClose';
 import { getSellers, addSeller } from '../api/voucherClient';
 
@@ -17,11 +17,22 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
   // Campos do formulário
   const [clientName, setClientName] = useState('');
   
-  // Modo de Localizador: 'single' | 'multiple'
+  // Modo de Localizador: 'single' | 'roundtrip' | 'pax' | 'pax_roundtrip' | 'custom'
   const [locatorMode, setLocatorMode] = useState('single');
   const [locatorSingle, setLocatorSingle] = useState('');
-  const [locatorIda, setLocatorIda] = useState('');
-  const [locatorVolta, setLocatorVolta] = useState('');
+  const [roundtripLocators, setRoundtripLocators] = useState({ ida: '', volta: '' });
+  const [paxLocators, setPaxLocators] = useState([
+    { id: 'pax-1', label: 'Localizador 1', code: '' },
+    { id: 'pax-2', label: 'Localizador 2', code: '' }
+  ]);
+  const [paxRoundtripLocators, setPaxRoundtripLocators] = useState([
+    { id: 'pax-rt-1', paxName: '', ida: '', volta: '' },
+    { id: 'pax-rt-2', paxName: '', ida: '', volta: '' }
+  ]);
+  const [customLocators, setCustomLocators] = useState([
+    { id: 'cust-1', label: 'Ida', code: '' },
+    { id: 'cust-2', label: 'Volta', code: '' }
+  ]);
 
   // Link do CRM
   const [crmLink, setCrmLink] = useState('');
@@ -94,17 +105,49 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
     const trips = voucher?.trips || [];
     const tripLocators = trips.map(t => t.locator).filter(Boolean);
     const uniqueLocs = [...new Set(tripLocators)];
+    const passengers = voucher?.passengers || [];
+
+    const defaultSingle = voucher?.reservation?.locator || uniqueLocs[0] || '';
+    setLocatorSingle(defaultSingle);
+
+    const idaTrip = trips.find(t => t.direction === 'ida');
+    const voltaTrip = trips.find(t => t.direction === 'volta');
+    const defaultIda = idaTrip?.locator || uniqueLocs[0] || defaultSingle;
+    const defaultVolta = voltaTrip?.locator || uniqueLocs[1] || '';
+    setRoundtripLocators({ ida: defaultIda, volta: defaultVolta });
+
+    const paxTotal = Math.max(passengers.length, 2);
+    const initialPaxList = [];
+    for (let i = 0; i < paxTotal; i++) {
+      initialPaxList.push({
+        id: `pax-${i + 1}-${Date.now()}`,
+        label: `Localizador ${i + 1}`,
+        code: i === 0 ? defaultSingle : (uniqueLocs[i] || '')
+      });
+    }
+    setPaxLocators(initialPaxList);
+
+    const initialPaxRoundtrip = [];
+    for (let i = 0; i < paxTotal; i++) {
+      const pName = passengers[i]?.name ? extractFirstName(passengers[i].name) : '';
+      initialPaxRoundtrip.push({
+        id: `pax-rt-${i + 1}-${Date.now()}`,
+        paxName: pName,
+        ida: i === 0 ? defaultIda : '',
+        volta: i === 0 ? defaultVolta : ''
+      });
+    }
+    setPaxRoundtripLocators(initialPaxRoundtrip);
+
+    setCustomLocators([
+      { id: 'c-1', label: 'Ida', code: defaultIda },
+      { id: 'c-2', label: 'Volta', code: defaultVolta }
+    ]);
 
     if (uniqueLocs.length > 1) {
-      setLocatorMode('multiple');
-      const idaTrip = trips.find(t => t.direction === 'ida');
-      const voltaTrip = trips.find(t => t.direction === 'volta');
-      setLocatorIda(idaTrip?.locator || uniqueLocs[0] || '');
-      setLocatorVolta(voltaTrip?.locator || uniqueLocs[1] || '');
+      setLocatorMode('roundtrip');
     } else {
       setLocatorMode('single');
-      const loc = voucher?.reservation?.locator || uniqueLocs[0] || '';
-      setLocatorSingle(loc);
     }
 
     // Link do itinerário
@@ -224,16 +267,172 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
     }
   }, [suggestedTotal, isTotalManual]);
 
+  // Gerenciadores de Modos e Localizadores
+  const handleModeChange = (newMode) => {
+    if (newMode === locatorMode) return;
+
+    // Migra código digitado no modo single se outros campos estiverem vazios
+    if (locatorMode === 'single' && locatorSingle.trim()) {
+      const code = locatorSingle.trim();
+      setRoundtripLocators(prev => ({
+        ida: prev.ida || code,
+        volta: prev.volta
+      }));
+      setPaxLocators(prev => prev.map((p, i) => i === 0 && !p.code ? { ...p, code } : p));
+      setPaxRoundtripLocators(prev => prev.map((p, i) => i === 0 && !p.ida ? { ...p, ida: code } : p));
+      setCustomLocators(prev => prev.map((c, i) => i === 0 && !c.code ? { ...c, code } : c));
+    } else if (!locatorSingle.trim()) {
+      if (locatorMode === 'roundtrip' && roundtripLocators.ida.trim()) {
+        setLocatorSingle(roundtripLocators.ida.trim());
+      } else if (locatorMode === 'pax' && paxLocators[0]?.code?.trim()) {
+        setLocatorSingle(paxLocators[0].code.trim());
+      } else if (locatorMode === 'pax_roundtrip' && paxRoundtripLocators[0]?.ida?.trim()) {
+        setLocatorSingle(paxRoundtripLocators[0].ida.trim());
+      } else if (locatorMode === 'custom' && customLocators[0]?.code?.trim()) {
+        setLocatorSingle(customLocators[0].code.trim());
+      }
+    }
+
+    setLocatorMode(newMode);
+  };
+
+  const handleAddPaxLocator = () => {
+    setPaxLocators(prev => [
+      ...prev,
+      {
+        id: `pax-${Date.now()}-${prev.length + 1}`,
+        label: `Localizador ${prev.length + 1}`,
+        code: ''
+      }
+    ]);
+  };
+
+  const handleRemovePaxLocator = (index) => {
+    setPaxLocators(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const handleUpdatePaxLocator = (index, field, value) => {
+    setPaxLocators(prev => prev.map((item, i) => {
+      if (i !== index) return item;
+      return {
+        ...item,
+        [field]: field === 'code' ? value.toUpperCase() : value
+      };
+    }));
+  };
+
+  const handleAddPaxRoundtrip = () => {
+    setPaxRoundtripLocators(prev => [
+      ...prev,
+      {
+        id: `pax-rt-${Date.now()}-${prev.length + 1}`,
+        paxName: '',
+        ida: '',
+        volta: ''
+      }
+    ]);
+  };
+
+  const handleRemovePaxRoundtrip = (index) => {
+    setPaxRoundtripLocators(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const handleUpdatePaxRoundtrip = (index, field, value) => {
+    setPaxRoundtripLocators(prev => prev.map((item, i) => {
+      if (i !== index) return item;
+      return {
+        ...item,
+        [field]: field === 'paxName' ? value : value.toUpperCase()
+      };
+    }));
+  };
+
+  const handleAddCustomLocator = () => {
+    setCustomLocators(prev => [
+      ...prev,
+      {
+        id: `cust-${Date.now()}-${prev.length + 1}`,
+        label: `Localizador ${prev.length + 1}`,
+        code: ''
+      }
+    ]);
+  };
+
+  const handleRemoveCustomLocator = (index) => {
+    setCustomLocators(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const handleUpdateCustomLocator = (index, field, value) => {
+    setCustomLocators(prev => prev.map((item, i) => {
+      if (i !== index) return item;
+      return {
+        ...item,
+        [field]: field === 'code' ? value.toUpperCase() : value
+      };
+    }));
+  };
+
+  // Itens de localizador ativos estruturados para WhatsApp e prévia
+  const activeLocatorItems = useMemo(() => {
+    if (locatorMode === 'single') {
+      return [{ label: 'Localizador', code: locatorSingle.trim() }];
+    }
+
+    if (locatorMode === 'roundtrip') {
+      return [
+        { label: 'Ida', code: roundtripLocators.ida.trim() },
+        { label: 'Volta', code: roundtripLocators.volta.trim() }
+      ];
+    }
+
+    if (locatorMode === 'pax') {
+      return paxLocators.map((item, idx) => ({
+        label: item.label?.trim() || `Localizador ${idx + 1}`,
+        code: item.code.trim()
+      }));
+    }
+
+    if (locatorMode === 'pax_roundtrip') {
+      const items = [];
+      paxRoundtripLocators.forEach((item, idx) => {
+        const num = idx + 1;
+        const nameSuffix = item.paxName?.trim() ? ` - ${item.paxName.trim()}` : '';
+        items.push({
+          label: `Localizador ${num}${nameSuffix} (Ida)`,
+          code: item.ida.trim()
+        });
+        items.push({
+          label: `Localizador ${num}${nameSuffix} (Volta)`,
+          code: item.volta.trim()
+        });
+      });
+      return items;
+    }
+
+    if (locatorMode === 'custom') {
+      return customLocators.map((item, idx) => ({
+        label: item.label?.trim() || `Localizador ${idx + 1}`,
+        code: item.code.trim()
+      }));
+    }
+
+    return [{ label: 'Localizador', code: locatorSingle.trim() }];
+  }, [locatorMode, locatorSingle, roundtripLocators, paxLocators, paxRoundtripLocators, customLocators]);
+
   // Constrói o bloco de localizador
   const locatorBlock = useMemo(() => {
-    if (locatorMode === 'multiple') {
-      const ida = locatorIda.trim() || '---';
-      const volta = locatorVolta.trim() || '---';
-      return `Localizadores:\n> Ida: _${ida}_\n> Volta: _${volta}_`;
+    if (locatorMode === 'single') {
+      const single = locatorSingle.trim() || '---';
+      return `Localizador: \n> _${single}_`;
     }
-    const single = locatorSingle.trim() || '---';
-    return `Localizador: \n> _${single}_`;
-  }, [locatorMode, locatorSingle, locatorIda, locatorVolta]);
+
+    const lines = activeLocatorItems.map(item => {
+      const code = item.code || '---';
+      return `> ${item.label}: _${code}_`;
+    });
+
+    return `Localizadores:\n${lines.join('\n')}`;
+  }, [locatorMode, locatorSingle, activeLocatorItems]);
 
   // Mensagem final formatada no WhatsApp
   const formattedMessage = useMemo(() => {
@@ -368,49 +567,95 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
               </div>
             </div>
 
-            {/* Localizadores: Único ou Múltiplos (Ida/Volta) */}
-            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/60 space-y-2.5">
-              <div className="flex items-center justify-between">
+            {/* Localizadores: Único, Ida e Volta, 1,2,3..., Ida/Volta por Pax, Personalizado */}
+            <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/60 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Localizador da Reserva
                 </label>
-                <div className="flex rounded-lg bg-slate-200 dark:bg-slate-700 p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setLocatorMode('single')}
-                    className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
-                      locatorMode === 'single'
-                        ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                    }`}
-                  >
-                    Único
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLocatorMode('multiple')}
-                    className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
-                      locatorMode === 'multiple'
-                        ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                    }`}
-                  >
-                    Ida e Volta
-                  </button>
-                </div>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {locatorMode === 'single' && '1 código para toda a reserva'}
+                  {locatorMode === 'roundtrip' && 'Ida e Volta separadas'}
+                  {locatorMode === 'pax' && 'Localizador por passageiro'}
+                  {locatorMode === 'pax_roundtrip' && 'Ida e Volta separadas por passageiro'}
+                  {locatorMode === 'custom' && 'Localizadores personalizados'}
+                </span>
               </div>
 
-              {locatorMode === 'single' ? (
+              {/* Seletor de Modo / Tabs */}
+              <div className="flex flex-wrap gap-1 p-1 bg-slate-200/70 dark:bg-slate-700/60 rounded-lg text-xs">
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('single')}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
+                    locatorMode === 'single'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Único
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('roundtrip')}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
+                    locatorMode === 'roundtrip'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Ida e Volta
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('pax')}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
+                    locatorMode === 'pax'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  1, 2, 3...
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('pax_roundtrip')}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
+                    locatorMode === 'pax_roundtrip'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Ida/Volta por Pax
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('custom')}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
+                    locatorMode === 'custom'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Personalizado
+                </button>
+              </div>
+
+              {/* Modo: Único */}
+              {locatorMode === 'single' && (
                 <div>
                   <input
                     type="text"
                     value={locatorSingle}
                     onChange={e => setLocatorSingle(e.target.value.toUpperCase())}
                     placeholder="Ex: AYZEER"
-                    className="w-full px-3 py-2 text-base md:text-sm font-mono font-bold tracking-wider bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-emerald-700 dark:text-emerald-400 uppercase"
+                    className="w-full px-3 py-2 text-base md:text-sm font-mono font-bold tracking-wider bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-emerald-700 dark:text-emerald-400 uppercase focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
                   />
                 </div>
-              ) : (
+              )}
+
+              {/* Modo: Ida e Volta */}
+              {locatorMode === 'roundtrip' && (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">
@@ -418,10 +663,10 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
                     </label>
                     <input
                       type="text"
-                      value={locatorIda}
-                      onChange={e => setLocatorIda(e.target.value.toUpperCase())}
+                      value={roundtripLocators.ida}
+                      onChange={e => setRoundtripLocators(prev => ({ ...prev, ida: e.target.value.toUpperCase() }))}
                       placeholder="Ex: LNVZPS"
-                      className="w-full px-3 py-1.5 text-base md:text-sm font-mono font-bold tracking-wider bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-emerald-700 dark:text-emerald-400 uppercase"
+                      className="w-full px-3 py-1.5 text-base md:text-sm font-mono font-bold tracking-wider bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-emerald-700 dark:text-emerald-400 uppercase focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
                     />
                   </div>
                   <div>
@@ -430,12 +675,168 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
                     </label>
                     <input
                       type="text"
-                      value={locatorVolta}
-                      onChange={e => setLocatorVolta(e.target.value.toUpperCase())}
+                      value={roundtripLocators.volta}
+                      onChange={e => setRoundtripLocators(prev => ({ ...prev, volta: e.target.value.toUpperCase() }))}
                       placeholder="Ex: SICQVA"
-                      className="w-full px-3 py-1.5 text-base md:text-sm font-mono font-bold tracking-wider bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-emerald-700 dark:text-emerald-400 uppercase"
+                      className="w-full px-3 py-1.5 text-base md:text-sm font-mono font-bold tracking-wider bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-emerald-700 dark:text-emerald-400 uppercase focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
                     />
                   </div>
+                </div>
+              )}
+
+              {/* Modo: 1, 2, 3... (Por passageiro) */}
+              {locatorMode === 'pax' && (
+                <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
+                  {paxLocators.map((item, idx) => (
+                    <div key={item.id} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={item.label}
+                        onChange={e => handleUpdatePaxLocator(idx, 'label', e.target.value)}
+                        placeholder={`Localizador ${idx + 1}`}
+                        className="w-36 sm:w-40 px-2.5 py-1.5 text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={item.code}
+                        onChange={e => handleUpdatePaxLocator(idx, 'code', e.target.value)}
+                        placeholder="Ex: AYZEER"
+                        className="flex-1 px-3 py-1.5 text-base md:text-sm font-mono font-bold tracking-wider bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-emerald-700 dark:text-emerald-400 uppercase focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
+                      />
+                      {paxLocators.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePaxLocator(idx)}
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer shrink-0"
+                          title="Remover localizador"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={handleAddPaxLocator}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 pt-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Adicionar localizador ({paxLocators.length + 1})
+                  </button>
+                </div>
+              )}
+
+              {/* Modo: Ida e Volta por Passageiro */}
+              {locatorMode === 'pax_roundtrip' && (
+                <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+                  {paxRoundtripLocators.map((item, idx) => (
+                    <div
+                      key={item.id}
+                      className="p-2.5 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700/80 space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center justify-center">
+                            {idx + 1}
+                          </span>
+                          <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            Passageiro {idx + 1}
+                          </span>
+                          <input
+                            type="text"
+                            value={item.paxName || ''}
+                            onChange={e => handleUpdatePaxRoundtrip(idx, 'paxName', e.target.value)}
+                            placeholder="Nome (opcional)"
+                            className="text-xs px-2 py-0.5 bg-slate-50 dark:bg-slate-900/60 border border-slate-300 dark:border-slate-700 rounded text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-emerald-500 outline-none max-w-[130px]"
+                          />
+                        </div>
+                        {paxRoundtripLocators.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePaxRoundtrip(idx)}
+                            className="text-slate-400 hover:text-rose-500 p-1 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                            title="Remover passageiro"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-medium text-slate-500 dark:text-slate-400 mb-0.5">
+                            Localizador {idx + 1} (Ida)
+                          </label>
+                          <input
+                            type="text"
+                            value={item.ida}
+                            onChange={e => handleUpdatePaxRoundtrip(idx, 'ida', e.target.value)}
+                            placeholder="Ex: AYZEER"
+                            className="w-full px-2.5 py-1 text-base md:text-sm font-mono font-bold tracking-wider bg-slate-50 dark:bg-slate-900/60 border border-slate-300 dark:border-slate-700 rounded-lg text-emerald-700 dark:text-emerald-400 uppercase focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-medium text-slate-500 dark:text-slate-400 mb-0.5">
+                            Localizador {idx + 1} (Volta)
+                          </label>
+                          <input
+                            type="text"
+                            value={item.volta}
+                            onChange={e => handleUpdatePaxRoundtrip(idx, 'volta', e.target.value)}
+                            placeholder="Ex: BYZEER"
+                            className="w-full px-2.5 py-1 text-base md:text-sm font-mono font-bold tracking-wider bg-slate-50 dark:bg-slate-900/60 border border-slate-300 dark:border-slate-700 rounded-lg text-emerald-700 dark:text-emerald-400 uppercase focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={handleAddPaxRoundtrip}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 pt-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Adicionar Passageiro {paxRoundtripLocators.length + 1} (Ida e Volta)
+                  </button>
+                </div>
+              )}
+
+              {/* Modo: Personalizado */}
+              {locatorMode === 'custom' && (
+                <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
+                  {customLocators.map((item, idx) => (
+                    <div key={item.id} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={item.label}
+                        onChange={e => handleUpdateCustomLocator(idx, 'label', e.target.value)}
+                        placeholder={`Rótulo (ex: Trecho ${idx + 1})`}
+                        className="w-36 sm:w-40 px-2.5 py-1.5 text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={item.code}
+                        onChange={e => handleUpdateCustomLocator(idx, 'code', e.target.value)}
+                        placeholder="Ex: AYZEER"
+                        className="flex-1 px-3 py-1.5 text-base md:text-sm font-mono font-bold tracking-wider bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-emerald-700 dark:text-emerald-400 uppercase focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
+                      />
+                      {customLocators.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCustomLocator(idx)}
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer shrink-0"
+                          title="Remover localizador"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={handleAddCustomLocator}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 pt-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Adicionar localizador
+                  </button>
                 </div>
               )}
             </div>
@@ -792,19 +1193,22 @@ export default function WhatsAppMessageModal({ isOpen, onClose, voucher, itinera
 
                   <div>
                     <p className="font-bold text-white">✈️ Dados da reserva:</p>
-                    {locatorMode === 'multiple' ? (
-                      <>
-                        <p className="text-[#aebac1]">Localizadores:</p>
-                        <div className="border-l-4 border-emerald-300 pl-2.5 my-1 space-y-0.5">
-                          <div>Ida: <span className="italic font-mono text-emerald-200 font-bold">{locatorIda || 'LNVZPS'}</span></div>
-                          <div>Volta: <span className="italic font-mono text-emerald-200 font-bold">{locatorVolta || 'SICQVA'}</span></div>
-                        </div>
-                      </>
-                    ) : (
+                    {locatorMode === 'single' ? (
                       <>
                         <p className="text-[#aebac1]">Localizador:</p>
                         <div className="border-l-4 border-emerald-300 pl-2.5 my-1">
                           <span className="italic font-mono text-emerald-200 font-bold">{locatorSingle || 'AYZEER'}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-[#aebac1]">Localizadores:</p>
+                        <div className="border-l-4 border-emerald-300 pl-2.5 my-1 space-y-0.5">
+                          {activeLocatorItems.map((item, idx) => (
+                            <div key={idx}>
+                              {item.label}: <span className="italic font-mono text-emerald-200 font-bold">{item.code || '---'}</span>
+                            </div>
+                          ))}
                         </div>
                       </>
                     )}
