@@ -120,11 +120,31 @@ async function updateFlight(flight) {
     return { id: flight.id, status: 'sucesso', preco, alertaDisparado };
 }
 
+// Intervalo entre consultas no lote (default: 20s em produção, 0 em testes).
+function getBatchDelayMs() {
+    const raw = process.env.PRICE_CHECK_DELAY_MS;
+    if (raw !== undefined && raw !== '') {
+        const parsed = parseInt(raw, 10);
+        if (Number.isFinite(parsed) && parsed >= 0) {
+            return Math.min(parsed, 300000);
+        }
+    }
+    if (process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID) {
+        return 0;
+    }
+    return 20000;
+}
+
 // Uma única fila compartilhada por atualização individual, em lote e cron.
+// Prioriza voos nunca verificados ou com verificação mais antiga para que,
+// se um bloqueio interromper o lote, os demais avancem na próxima rodada.
 function activeFlights() {
     return new Promise((resolve, reject) => {
-        db.all("SELECT * FROM flights WHERE status = 'ativo' ORDER BY posicao ASC, id ASC", [],
-            (err, rows) => err ? reject(err) : resolve(rows || []));
+        db.all(
+            "SELECT * FROM flights WHERE status = 'ativo' ORDER BY ultima_verificacao IS NOT NULL ASC, ultima_verificacao ASC, posicao ASC, id ASC",
+            [],
+            (err, rows) => err ? reject(err) : resolve(rows || [])
+        );
     });
 }
 async function refreshQueuedFlight(flight) {
@@ -136,10 +156,22 @@ async function refreshQueuedFlight(flight) {
     return updateFlight(fresh);
 }
 function startPriceCheck(source = 'manual') {
-    return priceQueue.start({ source, load: activeFlights, process: refreshQueuedFlight });
+    return priceQueue.start({
+        source,
+        load: activeFlights,
+        process: refreshQueuedFlight,
+        delayMs: getBatchDelayMs(),
+        stopOnBlocked: true
+    });
 }
 async function processFlight(flight) {
-    const job = priceQueue.start({ source: 'individual', load: async () => [flight], process: refreshQueuedFlight });
+    const job = priceQueue.start({
+        source: 'individual',
+        load: async () => [flight],
+        process: refreshQueuedFlight,
+        delayMs: 0,
+        stopOnBlocked: false
+    });
     const results = await job.done;
     return results[0];
 }

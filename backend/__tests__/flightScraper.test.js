@@ -33,3 +33,24 @@ test('sucesso retorna menor preço com timeout de 30 segundos', async () => {
   expect(page.waitForFunction).toHaveBeenCalledWith(expect.any(Function), undefined, {timeout:30000});
   expect(browser.close).toHaveBeenCalledTimes(1);
 });
+test('redirect para sorry/index retorna bloqueado com motivo limpo sem expor URL', async () => {
+  const page = {
+    setDefaultTimeout: jest.fn(),
+    goto: jest.fn(),
+    waitForFunction: jest.fn(),
+    waitForTimeout: jest.fn(),
+    title: jest.fn().mockResolvedValue('https://www.google.com/travel/flights...'),
+    url: jest.fn().mockReturnValue('https://www.google.com/sorry/index?continue=https%3A%2F%2Fwww.google.com%2Ftravel%2Fflights&q=abc123'),
+    $: jest.fn().mockResolvedValue(null)
+  };
+  const browser = { newContext: jest.fn().mockResolvedValue({ newPage: jest.fn().mockResolvedValue(page) }), close: jest.fn() };
+  chromium.launch.mockResolvedValue(browser);
+  const res = await scrapeFlightPrice('https://www.google.com/travel/flights');
+  expect(res).toEqual({
+    preco: null,
+    bloqueado: true,
+    motivo: 'Bloqueio temporário por tráfego incomum (CAPTCHA)'
+  });
+  expect(res.motivo).not.toContain('sorry/index');
+  expect(browser.close).toHaveBeenCalledTimes(1);
+});

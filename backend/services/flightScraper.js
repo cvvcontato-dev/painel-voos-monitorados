@@ -17,17 +17,21 @@ async function detectBlock(page) {
         const title = (await page.title()).toLowerCase();
         const url = page.url();
 
-        if (/unusual traffic|captcha|verify|sorry/i.test(title)) {
-            return { bloqueado: true, motivo: `captcha (título: "${title}")` };
+        if (url.includes('sorry/index')) {
+            return { bloqueado: true, motivo: 'Bloqueio temporário por tráfego incomum (CAPTCHA)' };
         }
 
-        if (url.includes('accounts.google.com') || url.includes('sorry/index')) {
-            return { bloqueado: true, motivo: `redirect bloqueio (${url})` };
+        if (url.includes('accounts.google.com')) {
+            return { bloqueado: true, motivo: 'Redirecionado para login do Google' };
+        }
+
+        if (/unusual traffic|captcha|verify|sorry/i.test(title)) {
+            return { bloqueado: true, motivo: 'Verificação anti-robô (CAPTCHA) exigida' };
         }
 
         const captchaEl = await page.$('#captcha, [class*="captcha"], #recaptcha, .g-recaptcha');
         if (captchaEl) {
-            return { bloqueado: true, motivo: 'elemento captcha detectado na página' };
+            return { bloqueado: true, motivo: 'Verificação anti-robô (CAPTCHA) exigida' };
         }
 
         return { bloqueado: false };

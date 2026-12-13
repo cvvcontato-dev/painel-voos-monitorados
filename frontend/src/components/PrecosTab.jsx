@@ -45,6 +45,18 @@ function timeAgo(dateStr) {
   return t ? `Verificado ${t}` : null;
 }
 
+function isGoogleBlockError(msg) {
+  return typeof msg === 'string' && /bloqueado pelo google|sorry\/index|captcha/i.test(msg);
+}
+
+function formatErrorText(msg) {
+  if (!msg) return '';
+  if (/sorry\/index/i.test(msg)) {
+    return 'Bloqueado pelo Google: bloqueio temporário por tráfego incomum (CAPTCHA)';
+  }
+  return msg;
+}
+
 export default function PrecosTab({ showToast }) {
   const isMobile = useIsMobile();
   const [flights, setFlights] = useState([]);
@@ -67,6 +79,9 @@ export default function PrecosTab({ showToast }) {
   const lastJob = useRef(null);
   const [checkingId, setCheckingId] = useState(null);
   const [testingNotifId, setTestingNotifId] = useState(null);
+  const [manualPriceFlight, setManualPriceFlight] = useState(null);
+  const [manualPriceValue, setManualPriceValue] = useState('');
+  const [savingManualPrice, setSavingManualPrice] = useState(false);
   // Histórico de preços: quais cards estão expandidos + cache por voo
   const [expandedCharts, setExpandedCharts] = useState(() => new Set());
   const [historyData, setHistoryData] = useState({});
@@ -101,7 +116,7 @@ export default function PrecosTab({ showToast }) {
           fetchFlights();
           setHistoryData({});
           setExpandedCharts(new Set());
-          if (data.error) showToast(data.error, 'error');
+          if (data.error) showToast(data.error, data.abortedByBlock ? 'warning' : 'error');
           else showToast(`Atualização concluída: ${data.success} sucesso(s), ${data.failed} falha(s), ${data.skipped} ignorado(s).`, data.failed ? 'warning' : 'success');
         }
       } catch { if (!cancelled) setQueueError(true); }
@@ -143,6 +158,40 @@ export default function PrecosTab({ showToast }) {
 
   const closeModal = () => { setIsModalOpen(false); setEditingFlight(null); setPriceStats(null); reset(); };
   useBackClose(isModalOpen, closeModal);
+
+  const openManualPriceModal = (flight) => {
+    setManualPriceFlight(flight);
+    setManualPriceValue(flight.preco_atual != null ? String(flight.preco_atual) : '');
+  };
+  const closeManualPriceModal = () => {
+    setManualPriceFlight(null);
+    setManualPriceValue('');
+    setSavingManualPrice(false);
+  };
+  useBackClose(!!manualPriceFlight, closeManualPriceModal);
+
+  const saveManualPrice = async (e) => {
+    e.preventDefault();
+    if (!manualPriceFlight) return;
+    const parsed = parseFloat(String(manualPriceValue).replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      showToast('Informe um preço válido maior que zero.', 'error');
+      return;
+    }
+    setSavingManualPrice(true);
+    try {
+      const flightId = manualPriceFlight.id;
+      await api.post(`${API_URL}/${flightId}/manual-price`, { preco: parsed });
+      await fetchFlights();
+      if (expandedCharts.has(flightId)) loadHistory(flightId);
+      else setHistoryData(d => { const n = { ...d }; delete n[flightId]; return n; });
+      closeManualPriceModal();
+      showToast('Preço atualizado manualmente!', 'success');
+    } catch (error) {
+      showToast(error.response?.data?.error || 'Erro ao salvar preço manual.', 'error');
+      setSavingManualPrice(false);
+    }
+  };
 
   const onSubmit = async (data) => {
     try {
@@ -383,8 +432,8 @@ export default function PrecosTab({ showToast }) {
     gap: '1rem',
     alignItems: 'center',
     gridTemplateColumns: dragEnabled
-      ? '28px minmax(0,1.8fr) minmax(0,0.9fr) 80px 130px minmax(0,1.1fr) 44px 232px'
-      : 'minmax(0,1.8fr) minmax(0,0.9fr) 80px 130px minmax(0,1.1fr) 44px 232px',
+      ? '28px minmax(0,1.8fr) minmax(0,0.9fr) 80px 130px minmax(0,1.1fr) 44px 260px'
+      : 'minmax(0,1.8fr) minmax(0,0.9fr) 80px 130px minmax(0,1.1fr) 44px 260px',
   };
 
   const inputCls = "w-full px-4 py-3 md:py-2.5 rounded-lg transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent border " +
@@ -398,7 +447,7 @@ export default function PrecosTab({ showToast }) {
         <button onClick={checkAll}
           disabled={startingAll || checkingId !== null || priceJob?.running || !flights.some(f => f.status === 'ativo')}
           className="flex items-center justify-center gap-2 min-h-[44px] md:min-h-0 border border-indigo-300 dark:border-indigo-700 text-indigo-600 dark:text-indigo-300 px-3 md:px-5 py-2.5 rounded-lg font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-          title="Atualiza todos os voos ativos, um por vez. Os alertas seguem as regras habituais.">
+          title="Atualiza todos os voos ativos, um por vez com pausa entre consultas. Para automaticamente em caso de bloqueio do Google.">
           <RefreshCw className={`w-4 h-4 ${priceJob?.running || startingAll ? 'animate-spin' : ''}`} />
           {priceJob?.running ? `Atualizando ${priceJob.completed}/${priceJob.total}` : 'Atualizar todos'}
         </button>
@@ -410,8 +459,20 @@ export default function PrecosTab({ showToast }) {
         </button>
       </div>
 
-      {priceJob?.running && <p role="status" className="text-sm text-indigo-600 dark:text-indigo-300 mb-4">Atualização em andamento: {priceJob.completed} de {priceJob.total} voos processados. Você pode continuar usando o painel.</p>}
-      {priceJob && !priceJob.running && priceJob.source !== 'individual' && <p role="status" className="text-sm text-slate-600 dark:text-slate-300 mb-4">{priceJob.error || `Última atualização: ${priceJob.success} sucesso(s), ${priceJob.failed} falha(s), ${priceJob.skipped} ignorado(s).`}</p>}
+      {priceJob?.running && <p role="status" className="text-sm text-indigo-600 dark:text-indigo-300 mb-4">Atualização em andamento: {priceJob.completed} de {priceJob.total} voos processados (com pausa entre consultas para reduzir bloqueios). Você pode continuar usando o painel.</p>}
+      {priceJob && !priceJob.running && priceJob.source !== 'individual' && (
+        priceJob.abortedByBlock ? (
+          <div role="status" className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-medium">{priceJob.error}</span>
+              <span className="ml-1.5 text-xs opacity-80">({priceJob.success} sucesso(s) antes da pausa)</span>
+            </div>
+          </div>
+        ) : (
+          <p role="status" className="text-sm text-slate-600 dark:text-slate-300 mb-4">{priceJob.error || `Última atualização: ${priceJob.success} sucesso(s), ${priceJob.failed} falha(s), ${priceJob.skipped} ignorado(s).`}</p>
+        )
+      )}
       {queueError && <p role="status" className="text-sm text-amber-600 mb-4">Não foi possível consultar o progresso. Tentando novamente…</p>}
       {/* ── Stats ── */}
       <div className="grid grid-cols-3 lg:grid-cols-6 gap-2 md:gap-3 mb-4 md:mb-6">
@@ -586,6 +647,8 @@ export default function PrecosTab({ showToast }) {
           const isBought = flight.status === 'passagem comprada';
           const chartOpen = expandedCharts.has(flight.id);
           const falhas = flight.falhas_consecutivas || 0;
+          const isGoogleBlock = isGoogleBlockError(flight.ultimo_erro);
+          const erroLimpo = formatErrorText(flight.ultimo_erro);
           const diasSemCheck = diasDesde(flight.ultima_verificacao);
           // Só alerta de "desatualizado" quando já houve alguma verificação:
           // voo recém-cadastrado ainda não passou pelo agendador.
@@ -600,11 +663,11 @@ export default function PrecosTab({ showToast }) {
                 flight={flight}
                 fmt={fmt}
                 d={{
-                  hasPrice, isAlert, isBought, isClosed, chartOpen, falhas, desatualizado, diasSemCheck, statusStyle,
+                  hasPrice, isAlert, isBought, isClosed, chartOpen, falhas, isGoogleBlock, desatualizado, diasSemCheck, statusStyle,
                   priorityCls: getPriorityColor(flight.prioridade),
                   economia: isBought ? economiaDoVoo(flight) : null,
                   timeAgoText: flight.ultima_verificacao ? timeAgo(flight.ultima_verificacao) : null,
-                  ultimoErro: flight.ultimo_erro || '',
+                  ultimoErro: erroLimpo,
                   ultimaFalhaTexto: flight.ultima_falha ? `última tentativa ${tempoAtras(flight.ultima_falha)}` : ''
                 }}
                 busy={{
@@ -616,6 +679,7 @@ export default function PrecosTab({ showToast }) {
                   toggleChart: () => toggleChart(flight.id),
                   toggleCheck: () => toggleCheck(flight),
                   checkNow: () => checkNow(flight.id),
+                  manualPrice: () => openManualPriceModal(flight),
                   testNotification: () => testNotification(flight.id),
                   setStatus: (s) => setStatus(flight, s),
                   edit: () => openModal(flight),
@@ -754,11 +818,15 @@ export default function PrecosTab({ showToast }) {
                   )}
                   {flight.status === 'ativo' && falhas > 0 && (
                     <div
-                      className="flex items-center gap-1 text-[10px] font-semibold text-red-600 dark:text-red-400 mt-1"
-                      title={`${flight.ultimo_erro || 'Falha na verificação'}${flight.ultima_falha ? ` — última tentativa ${tempoAtras(flight.ultima_falha)}` : ''}`}
+                      className={`flex items-center gap-1 text-[10px] font-semibold mt-1 ${
+                        isGoogleBlock ? 'text-amber-600 dark:text-amber-400' : 'text-red-600 dark:text-red-400'
+                      }`}
+                      title={`${erroLimpo || 'Falha na verificação'}${flight.ultima_falha ? ` — última tentativa ${tempoAtras(flight.ultima_falha)}` : ''}`}
                     >
                       <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                      {falhas} {falhas === 1 ? 'falha' : 'falhas'} seguidas
+                      {isGoogleBlock
+                        ? `Bloqueio do Google${falhas > 1 ? ` (${falhas}x)` : ''}`
+                        : `${falhas} ${falhas === 1 ? 'falha' : 'falhas'} seguidas`}
                     </div>
                   )}
                   {desatualizado && (
@@ -815,6 +883,13 @@ export default function PrecosTab({ showToast }) {
                     title="Verificar agora"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${checkingId === flight.id ? 'animate-spin' : ''}`} />
+                  </button>
+                  <button
+                    onClick={() => openManualPriceModal(flight)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:text-emerald-400 dark:hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                    title="Informar preço visto manualmente"
+                  >
+                    <DollarSign className="w-3.5 h-3.5" />
                   </button>
                   <a
                     href={flight.link_voo}
@@ -1018,6 +1093,77 @@ export default function PrecosTab({ showToast }) {
                 </button>
                 <button type="submit" className="flex-1 md:flex-none min-h-[44px] md:min-h-0 px-5 py-2.5 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg transition-all shadow-lg shadow-indigo-500/25 cursor-pointer active:scale-95">
                   {editingFlight ? 'Salvar Alterações' : 'Adicionar Voo'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* ── Modal Preço Manual ── */}
+      {manualPriceFlight && (
+        <div className="fixed inset-0 z-50 flex md:items-center md:justify-center md:p-4">
+          <div className="absolute inset-0 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-sm" onClick={closeManualPriceModal} />
+          <div className="relative w-full md:max-w-md bg-white border border-slate-200 dark:bg-slate-900 md:dark:bg-slate-900/80 dark:backdrop-blur-xl dark:border-slate-700/50 shadow-2xl md:rounded-2xl overflow-hidden modal-animate self-end md:self-auto">
+            <div className="flex justify-between items-center px-5 py-4 border-b border-slate-200 dark:border-slate-700/50">
+              <div>
+                <h2 className="text-base md:text-lg font-semibold text-slate-900 dark:text-white">
+                  Informar preço manual
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate pii">
+                  {manualPriceFlight.cliente} · {manualPriceFlight.mes_viagem}
+                </p>
+              </div>
+              <button onClick={closeManualPriceModal} aria-label="Fechar" className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white transition-colors cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={saveManualPrice} className="p-5 space-y-4">
+              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 rounded-lg px-3 py-2">
+                <span>Alvo: <strong className="font-mono">{fmt(manualPriceFlight.preco_esperado)}</strong></span>
+                <a
+                  href={manualPriceFlight.link_voo}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  Abrir Google Voos <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="manual-price-input" className="text-sm font-medium text-slate-700 dark:text-slate-300 flex items-center gap-2">
+                  <DollarSign className="w-4 h-4" /> Preço encontrado (R$)
+                </label>
+                <input
+                  id="manual-price-input"
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  inputMode="decimal"
+                  required
+                  autoFocus
+                  value={manualPriceValue}
+                  onChange={e => setManualPriceValue(e.target.value)}
+                  className={inputCls}
+                  placeholder="Ex: 1850.00"
+                />
+                <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                  Atualiza o preço atual no painel, registra no histórico de 60 dias e limpa falhas anteriores.
+                </p>
+              </div>
+              <div className="flex gap-3 justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={closeManualPriceModal}
+                  className="min-h-[44px] md:min-h-0 px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 dark:text-slate-300 dark:hover:text-white dark:bg-slate-800 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingManualPrice}
+                  className="min-h-[44px] md:min-h-0 px-4 py-2 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 rounded-lg transition-all shadow-lg shadow-emerald-500/20 cursor-pointer active:scale-95"
+                >
+                  {savingManualPrice ? 'Salvando...' : 'Salvar preço'}
                 </button>
               </div>
             </form>

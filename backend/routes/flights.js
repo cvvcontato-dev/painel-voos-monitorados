@@ -274,6 +274,63 @@ router.post('/:id/check-now', async (req, res) => {
     }
 });
 
+// Register a price observed manually (clears failures and updates history without alerting)
+router.post('/:id/manual-price', async (req, res) => {
+    const { id } = req.params;
+    const preco = Number(req.body?.preco);
+
+    if (!Number.isFinite(preco) || preco <= 0) {
+        return res.status(400).json({ error: 'Preço inválido. Informe um valor maior que zero.' });
+    }
+
+    try {
+        const flight = await new Promise((resolve, reject) => {
+            db.get('SELECT * FROM flights WHERE id = ?', [id], (err, row) => {
+                if (err) reject(err);
+                else resolve(row);
+            });
+        });
+
+        if (!flight) {
+            return res.status(404).json({ error: 'Voo não encontrado' });
+        }
+
+        await new Promise((resolve, reject) => {
+            db.run(
+                `UPDATE flights
+                    SET preco_atual = ?,
+                        ultima_verificacao = datetime('now'),
+                        falhas_consecutivas = 0,
+                        ultima_falha = NULL,
+                        ultimo_erro = NULL
+                  WHERE id = ?`,
+                [preco, id],
+                (err) => err ? reject(err) : resolve()
+            );
+        });
+
+        await new Promise((resolve, reject) => {
+            db.run(
+                'INSERT INTO flight_price_history (flight_id, preco) VALUES (?, ?)',
+                [id, preco],
+                (err) => err ? reject(err) : resolve()
+            );
+        });
+
+        const updatedFlight = await new Promise((resolve, reject) => {
+            db.get('SELECT * FROM flights WHERE id = ?', [id], (err, row) => {
+                if (err) reject(err);
+                else resolve(row);
+            });
+        });
+
+        return res.json(updatedFlight);
+    } catch (error) {
+        console.error(`[MANUAL-PRICE] Erro no voo #${id}:`, error.message);
+        return res.status(500).json({ error: error.message });
+    }
+});
+
 // Test notification — sends a fake alert through both channels to validate
 // SMTP/Telegram setup without waiting for a real price drop.
 // Ignores `alerta_enviado` and uses preco_esperado * 0.9 as a stand-in price

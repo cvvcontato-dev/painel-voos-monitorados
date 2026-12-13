@@ -39,3 +39,28 @@ test('voo encerrado enquanto aguardava é ignorado',async()=>{
  expect(scrapeFlightPrice.mock.calls.length).toBe(before);
  expect(scheduler.getPriceCheckStatus()).toMatchObject({running:false,completed:1,skipped:1});
 });
+test('POST /api/flights/:id/manual-price valida entrada e registra preço manual', async () => {
+ expect((await csrf(request(app).post('/api/flights/1/manual-price')).send({ preco: 0 })).status).toBe(400);
+
+ db.get.mockImplementationOnce((sql, p, cb) => cb(null, null));
+ expect((await csrf(request(app).post('/api/flights/999/manual-price')).send({ preco: 1850 })).status).toBe(404);
+
+ const queries = [];
+ const updatedRow = { id: 1, preco_atual: 1850.5, falhas_consecutivas: 0, ultimo_erro: null };
+ db.get
+   .mockImplementationOnce((sql, p, cb) => cb(null, { id: 1, status: 'ativo' }))
+   .mockImplementationOnce((sql, p, cb) => cb(null, updatedRow));
+ db.run.mockImplementation((sql, params, cb) => {
+   queries.push({ sql, params });
+   if (cb) cb.call({ changes: 1 }, null);
+ });
+
+ const res = await csrf(request(app).post('/api/flights/1/manual-price')).send({ preco: 1850.5 });
+ expect(res.status).toBe(200);
+ expect(res.body).toEqual(updatedRow);
+ expect(queries[0].sql).toContain('falhas_consecutivas = 0');
+ expect(queries[0].sql).toContain('ultimo_erro = NULL');
+ expect(queries[0].params).toEqual([1850.5, '1']);
+ expect(queries[1].sql).toContain('INSERT INTO flight_price_history');
+ expect(queries[1].params).toEqual(['1', 1850.5]);
+});

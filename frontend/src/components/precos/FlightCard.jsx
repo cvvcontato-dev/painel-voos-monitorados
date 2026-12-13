@@ -2,16 +2,16 @@ import { useState } from 'react';
 import {
   EllipsisVertical, CheckCircle2, Circle, Users, Mail, MessageSquare, TrendingDown, Clock,
   AlertTriangle, PiggyBank, LineChart as LineChartIcon, RefreshCw, ExternalLink, Bell,
-  ShoppingBag, XCircle, Edit2, Trash2, ArrowUp, ArrowDown
+  ShoppingBag, XCircle, Edit2, Trash2, ArrowUp, ArrowDown, DollarSign
 } from 'lucide-react';
 import BottomSheet, { SheetItem } from '../mobile/BottomSheet';
 
 /**
  * Cartão de voo (celular). Recebe tudo já calculado por PrecosTab para NÃO duplicar regra de negócio:
- *  - d: valores derivados (hasPrice, isAlert, isBought, isClosed, chartOpen, falhas, desatualizado,
+ *  - d: valores derivados (hasPrice, isAlert, isBought, isClosed, chartOpen, falhas, isGoogleBlock, desatualizado,
  *       diasSemCheck, statusStyle, priorityCls, economia, timeAgoText, ultimoErro, ultimaFalhaTexto)
  *  - busy: { checking, anyChecking, testing }
- *  - on: ações { toggleChart, toggleCheck, checkNow, testNotification, setStatus, edit, remove }
+ *  - on: ações { toggleChart, toggleCheck, checkNow, manualPrice, testNotification, setStatus, edit, remove }
  *  - move: { up, down } ou null (só na ordenação manual sem filtro)
  *  - chart: nó do gráfico (já montado) quando aberto
  */
@@ -102,9 +102,15 @@ export default function FlightCard({ flight, d, fmt, busy, on, move, chart }) {
         </div>
 
         {flight.status === 'ativo' && d.falhas > 0 && (
-          <div className="flex items-start gap-1 text-xs font-semibold text-red-600 dark:text-red-400 mt-2 pr-2">
+          <div className={`flex items-start gap-1 text-xs font-semibold mt-2 pr-2 ${
+            d.isGoogleBlock ? 'text-amber-600 dark:text-amber-400' : 'text-red-600 dark:text-red-400'
+          }`}>
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
-            <span>{d.falhas} {d.falhas === 1 ? 'falha seguida' : 'falhas seguidas'}{d.ultimoErro ? ` — ${d.ultimoErro}` : ''}{d.ultimaFalhaTexto ? ` (${d.ultimaFalhaTexto})` : ''}</span>
+            <span>
+              {d.isGoogleBlock
+                ? `Bloqueio do Google${d.falhas > 1 ? ` (${d.falhas}x)` : ''}${d.ultimaFalhaTexto ? ` (${d.ultimaFalhaTexto})` : ''}`
+                : `${d.falhas} ${d.falhas === 1 ? 'falha seguida' : 'falhas seguidas'}${d.ultimoErro ? ` — ${d.ultimoErro}` : ''}${d.ultimaFalhaTexto ? ` (${d.ultimaFalhaTexto})` : ''}`}
+            </span>
           </div>
         )}
         {d.desatualizado && (
@@ -128,6 +134,8 @@ export default function FlightCard({ flight, d, fmt, busy, on, move, chart }) {
       <BottomSheet open={sheet} onClose={fechar} title={flight.cliente} titleClassName="pii">
         <SheetItem icon={<RefreshCw className={`w-5 h-5 ${busy.checking ? 'animate-spin' : ''}`} />} label="Verificar preço agora"
                    disabled={busy.anyChecking} onClick={rodar(on.checkNow)} />
+        <SheetItem icon={<DollarSign className="w-5 h-5" />} label="Informar preço manual" hint="Registrar valor visto no Google Voos"
+                   onClick={rodar(on.manualPrice)} />
         <SheetItem icon={<LineChartIcon className="w-5 h-5" />} label={d.chartOpen ? 'Ocultar histórico de preços' : 'Ver histórico de preços (60 dias)'} onClick={rodar(on.toggleChart)} />
         <SheetItem icon={<ExternalLink className="w-5 h-5" />} label="Abrir no Google Voos" href={flight.link_voo} onClick={fechar} />
         <SheetItem icon={<Bell className={`w-5 h-5 ${busy.testing ? 'animate-pulse' : ''}`} />} label="Enviar notificação de teste" hint="E-mail e Telegram"
