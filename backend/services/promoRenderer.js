@@ -123,14 +123,61 @@ async function renderImage(promo_id, rawPromo, { backgroundUrl } = {}) {
     // "FERNANDO DE NORONHA" ou "FLORIANÓPOLIS" encolhem o suficiente.
     await page.evaluate(() => {
       const el = document.querySelector('.dest');
-      if (!el) return;
-      const MAX = 118, MIN = 46, MAX_HEIGHT = 360, STEP = 2;
-      let size = MAX;
-      el.style.fontSize = size + 'px';
-      const fits = () => el.scrollWidth <= el.clientWidth && el.offsetHeight <= MAX_HEIGHT;
-      while (size > MIN && !fits()) {
-        size -= STEP;
+      if (el) {
+        const MAX = 118, MIN = 46, MAX_HEIGHT = 360, STEP = 2;
+        let size = MAX;
         el.style.fontSize = size + 'px';
+        const fits = () => el.scrollWidth <= el.clientWidth && el.offsetHeight <= MAX_HEIGHT;
+        while (size > MIN && !fits()) {
+          size -= STEP;
+          el.style.fontSize = size + 'px';
+        }
+      }
+
+      // Salvaguarda contra overflow vertical no card (ex.: destino em 2-3 linhas + meta longa + rodapé).
+      const card = document.querySelector('.card');
+      if (!card) return;
+      const overflows = () => card.scrollHeight > card.clientHeight;
+
+      // 1. Reduz espaçamento vertical das linhas de detalhe
+      const lines = Array.from(card.querySelectorAll('.line'));
+      if (overflows() && lines.length > 0) {
+        let pad = parseFloat(getComputedStyle(lines[0]).paddingTop) || 22;
+        while (overflows() && pad > 10) {
+          pad = Math.max(10, pad - 2);
+          for (const line of lines) {
+            line.style.paddingTop = pad + 'px';
+            line.style.paddingBottom = pad + 'px';
+          }
+        }
+      }
+
+      // 2. Se ainda transbordar, reduz levemente a fonte do destino
+      if (overflows() && el) {
+        let destSize = parseFloat(getComputedStyle(el).fontSize) || 118;
+        while (overflows() && destSize > 64) {
+          destSize = Math.max(64, destSize - 4);
+          el.style.fontSize = destSize + 'px';
+        }
+      }
+
+      // 3. Por último, compacta preço e botão CTA
+      if (overflows()) {
+        const priceEl = card.querySelector('.price');
+        const ctaEl = card.querySelector('.cta');
+        let priceSize = priceEl ? (parseFloat(getComputedStyle(priceEl).fontSize) || 106) : 106;
+        let ctaPad = ctaEl ? (parseFloat(getComputedStyle(ctaEl).paddingTop) || 26) : 26;
+        while (overflows() && (priceSize > 84 || ctaPad > 18)) {
+          if (priceEl && priceSize > 84) {
+            priceSize = Math.max(84, priceSize - 4);
+            priceEl.style.fontSize = priceSize + 'px';
+          }
+          if (ctaEl && ctaPad > 18) {
+            ctaPad = Math.max(18, ctaPad - 2);
+            ctaEl.style.paddingTop = ctaPad + 'px';
+            ctaEl.style.paddingBottom = ctaPad + 'px';
+          }
+        }
       }
     });
 

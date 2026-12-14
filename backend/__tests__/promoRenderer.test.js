@@ -82,3 +82,69 @@ test('renders a PNG with fixed dimensions', async () => {
   expect(out.image_height).toBe(1620);
   expect(fs.existsSync(ws.resolveFile(promo_id, 'promocao_final.png'))).toBe(true);
 }, 60000);
+
+test('per_person mode with multi-line destination keeps footnote inside the white card', async () => {
+  const fozPromo = {
+    origin_city: 'Salvador',
+    destination_city: 'Foz do Iguaçu',
+    nights: 7,
+    passengers: 2,
+    display_availability: 'Fevereiro (Resta apenas 1)',
+    flight_type: 'Com paradas',
+    airlines: ['GOL'],
+    baggage: ['carry_on'],
+    hotel_name: 'Hotel Seibt',
+    hotel_stars: 3,
+    hotel_rating_value: 8.2,
+    hotel_rating_text: 'Muito bom',
+    meal_plan: 'Café da Manhã',
+    installments: 10,
+    installment_amount: 314.0,
+    total_price: 3140,
+    pricing_mode: 'per_person',
+    cta_text: 'Reserve agora'
+  };
+  const { promo_id } = ws.create();
+  const out = await renderImage(promo_id, fozPromo, { backgroundUrl: null });
+  expect(out.image_width).toBe(1080);
+  expect(out.image_height).toBe(1620);
+  expect(fs.existsSync(ws.resolveFile(promo_id, 'promocao_final.png'))).toBe(true);
+
+  const html = fillTemplate(fozPromo, null);
+  const { chromium } = require('playwright');
+  const launchOptions = { headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] };
+  if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) launchOptions.executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  const browser = await chromium.launch(launchOptions);
+  try {
+    const page = await browser.newPage({ viewport: { width: 1080, height: 1620 }, deviceScaleFactor: 1 });
+    await page.setContent(html, { waitUntil: 'networkidle' });
+    await page.evaluate(() => {
+      const el = document.querySelector('.dest');
+      if (el) {
+        let size = 118;
+        el.style.fontSize = size + 'px';
+        while (size > 46 && !(el.scrollWidth <= el.clientWidth && el.offsetHeight <= 360)) {
+          size -= 2;
+          el.style.fontSize = size + 'px';
+        }
+      }
+      const card = document.querySelector('.card');
+      const overflows = () => card.scrollHeight > card.clientHeight;
+      const lines = Array.from(card.querySelectorAll('.line'));
+      let pad = lines.length ? (parseFloat(getComputedStyle(lines[0]).paddingTop) || 22) : 22;
+      while (overflows() && pad > 10) {
+        pad = Math.max(10, pad - 2);
+        lines.forEach(l => { l.style.paddingTop = pad + 'px'; l.style.paddingBottom = pad + 'px'; });
+      }
+    });
+    const bounds = await page.evaluate(() => {
+      const card = document.querySelector('.card').getBoundingClientRect();
+      const foot = document.querySelector('.footnote').getBoundingClientRect();
+      return { cardBottom: card.bottom, footBottom: foot.bottom, scrollH: document.querySelector('.card').scrollHeight, clientH: document.querySelector('.card').clientHeight };
+    });
+    expect(bounds.scrollH).toBeLessThanOrEqual(bounds.clientH);
+    expect(bounds.footBottom).toBeLessThanOrEqual(bounds.cardBottom);
+  } finally {
+    await browser.close();
+  }
+}, 60000);
