@@ -1,4 +1,5 @@
 const { stripInternal } = require('./promoValidator');
+const { PER_PERSON_FOOTNOTE } = require('./promoNormalizer');
 
 // Valor monetário pt-BR. decimals=true força 2 casas (parcela); senão omite centavos quando inteiro.
 function money(v, { decimals = false } = {}) {
@@ -57,6 +58,7 @@ function buildMessage(rawPromo) {
   const cta = p.cta_text || 'Garanta já sua viagem inesquecível!';
   const customization = p.customization_text || 'Precisa de outras datas ou roteiro? Fale conosco!';
   const passengers = p.passengers || 2;
+  const isPerPerson = p.pricing_mode === 'per_person';
 
   const lines = [];
   lines.push(`✈️${flag} *${p.destination_city}: Pacote Exclusivo Clube do Voo Viagens!* 🌟`);
@@ -64,16 +66,25 @@ function buildMessage(rawPromo) {
   lines.push(`🌍 *Origem:* ${p.origin_code || ''}${p.origin_city ? ` (${p.origin_city})` : ''}`);
   lines.push(`📍 *Destino:* ${p.destination_city}${p.destination_country ? `-${p.destination_country}` : ''}`);
   lines.push(`📅 *Disponibilidade:* ${availabilityLine(p)}`);
-  lines.push(`👫 *Para:* ${passengers} pessoas`);
+  lines.push(isPerPerson
+    ? `👤 *Valor:* Por pessoa (base 2 adultos em quarto duplo)`
+    : `👫 *Para:* ${passengers} pessoas`);
   lines.push('');
   lines.push(`🏨 *Hospedagem:* ${hotelLine(p)}`);
   lines.push(`✈️ *Voo:* ${flightLine(p)}`);
   lines.push('');
-  lines.push(`💳 *Pagamento:* ${p.installments || 10}x de ${money(p.installment_amount, { decimals: true })} (sem juros)`);
-  lines.push(`💰 *Valor total para ${passengers} pessoas:* ${moneyNoThousands(p.total_price)} (taxas inclusas)`);
+  lines.push(isPerPerson
+    ? `💳 *Pagamento:* ${p.installments || 10}x de ${money(p.installment_amount, { decimals: true })} (sem juros) por pessoa`
+    : `💳 *Pagamento:* ${p.installments || 10}x de ${money(p.installment_amount, { decimals: true })} (sem juros)`);
+  lines.push(isPerPerson
+    ? `💰 *Valor total por pessoa:* ${moneyNoThousands(p.total_price)} (taxas inclusas)`
+    : `💰 *Valor total para ${passengers} pessoas:* ${moneyNoThousands(p.total_price)} (taxas inclusas)`);
   lines.push(`✨ *Personalize:* ${customization}`);
   lines.push(`📲 *${cta}*`);
   lines.push('');
+  if (isPerPerson) {
+    lines.push(`📌 _${PER_PERSON_FOOTNOTE}_`);
+  }
   lines.push(`⚠️ _Os valores anunciados estão sujeitos a alterações sem aviso prévio._`);
   return lines.join('\n');
 }

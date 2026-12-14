@@ -51,6 +51,21 @@ test('render-message returns commission-free text', async () => {
   expect(res.body.message_text).not.toContain('227');
 });
 
+test('render-message supports per_person pricing_mode', async () => {
+  const { agent, csrf } = await authed();
+  const promotion = {
+    origin_city: 'Salvador', destination_city: 'Maceió', nights: 6, passengers: 2,
+    display_availability: 'Agosto', flight_type: 'Direto', airlines: ['GOL'], baggage: ['carry_on'],
+    hotel_name: 'Hotel X', hotel_stars: 3, hotel_rating_value: 8.3, meal_plan: 'Café da Manhã',
+    installments: 10, installment_amount: 187.35, total_price: 1873.50, cta_text: 'Reserve agora',
+    pricing_mode: 'per_person'
+  };
+  const res = await agent.post('/api/promotions/render-message').set('X-CSRF-Token', csrf).send({ promotion });
+  expect(res.status).toBe(200);
+  expect(res.body.message_text).toContain('Valor total por pessoa:');
+  expect(res.body.message_text).toContain('Valor por pessoa com base em 2 adultos em quarto duplo.');
+});
+
 test('validate returns structured result', async () => {
   const { agent, csrf } = await authed();
   const res = await agent.post('/api/promotions/validate').set('X-CSRF-Token', csrf)

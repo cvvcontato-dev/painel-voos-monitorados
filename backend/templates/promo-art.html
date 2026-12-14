@@ -70,13 +70,20 @@
     font-size: 44px; padding: 32px; border-radius: 60px; margin-top: 10px;
     box-shadow: 0 12px 30px rgba(255,129,55,.4);
   }
+  .card--per-person { padding: 34px 48px 28px; }
+  .card--per-person .price-wrap { padding: 18px 0 12px; }
+  .card--per-person .cta { padding: 28px; margin-top: 8px; }
+  .footnote {
+    color: #64748b; font-size: 20px; font-weight: 500;
+    text-align: center; margin-top: 14px; line-height: 1.25;
+  }
 </style>
 </head>
 <body>
   <div class="bg" style="--bg-url: {{BG_CSS}}"></div>
   <img class="logo" src="{{LOGO_URL}}" alt="">
 
-  <div class="card">
+  <div class="card{{CARD_MODIFIER}}">
     <div class="band">SAINDO DE {{ORIGIN_CITY}}</div>
     <div class="dest">{{DESTINATION}}</div>
     <div class="meta">{{META_LINE}}</div>
@@ -99,6 +106,7 @@
       <div class="price-sub">{{PRICE_SUB}}</div>
     </div>
     <div class="cta">{{CTA}}</div>
+    {{FOOTNOTE_BLOCK}}
   </div>
 </body>
 </html>

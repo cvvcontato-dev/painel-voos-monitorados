@@ -3,6 +3,7 @@ const path = require('path');
 const ws = require('../helpers/promoWorkspace');
 const { stripInternal } = require('./promoValidator');
 const { brl } = require('./whatsappMessage');
+const { PER_PERSON_FOOTNOTE } = require('./promoNormalizer');
 const library = require('./backgroundLibrary');
 
 const TEMPLATE = path.join(__dirname, '..', 'templates', 'promo-art.html');
@@ -48,18 +49,21 @@ function fillTemplate(p, backgroundUrl) {
   const mealBlock = p.meal_plan
     ? `<div class="line">${COFFEE_ICON}<div class="txt"><b>${esc(p.meal_plan)}</b></div></div>`
     : '';
+  const isPerPerson = p.pricing_mode === 'per_person';
   const tokens = {
+    CARD_MODIFIER: isPerPerson ? ' card--per-person' : '',
     BG_CSS: backgroundCss(backgroundUrl),
     LOGO_URL: logoDataUrl(),
     ORIGIN_CITY: esc((p.origin_city || '').toUpperCase()),
     DESTINATION: esc((p.destination_city || '').toUpperCase()),
-    META_LINE: esc(`${p.nights} NOITES | ${(p.display_availability || '').toUpperCase()} | ${p.passengers || 2} PESSOAS`),
+    META_LINE: esc(`${p.nights} NOITES | ${(p.display_availability || '').toUpperCase()} | ${isPerPerson ? 'POR PESSOA*' : `${p.passengers || 2} PESSOAS`}`),
     FLIGHT_LINE: flightLineHtml,
     HOTEL_LINE: hotelLineHtml,
     MEAL_BLOCK: mealBlock,
     PRICE_LABEL: `POR APENAS ${p.installments || 10}X S/ JUROS DE`,
     PRICE: brl(p.installment_amount),
-    PRICE_SUB: `VALOR TOTAL PARA ${p.passengers || 2} PESSOAS`,
+    PRICE_SUB: isPerPerson ? 'VALOR POR PESSOA*' : `VALOR TOTAL PARA ${p.passengers || 2} PESSOAS`,
+    FOOTNOTE_BLOCK: isPerPerson ? `<div class="footnote">*${esc(PER_PERSON_FOOTNOTE)}</div>` : '',
     // O botão da arte é fixo "Reserve agora" (padrão dos modelos); o cta_text vai só na mensagem.
     CTA: 'Reserve agora'
   };

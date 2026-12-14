@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import {
   UploadCloud, Sparkles, ArrowLeft, RefreshCw, Copy, Download,
-  Plus, AlertTriangle, Info, Image as ImageIcon, Library, Camera
+  Plus, AlertTriangle, Info, Image as ImageIcon, Library, Camera, Users, User
 } from 'lucide-react';
 import { extractPrint, renderMessage, renderImage } from '../api/promoClient';
 import BackgroundPicker from './BackgroundPicker';
@@ -16,6 +16,56 @@ const fmtBRL = (v) => {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
 };
 
+const PER_PERSON_FOOTNOTE = 'Valor por pessoa com base em 2 adultos em quarto duplo.';
+const round2 = (n) => Math.round(n * 100) / 100;
+
+function calcInstallment(total, installments) {
+  const t = Number(total);
+  const inst = Number(installments);
+  if (!Number.isFinite(t) || t <= 0 || !Number.isFinite(inst) || inst <= 0) return '';
+  return round2(t / inst);
+}
+
+function applyPricingModeToPromo(promo, mode, baseTotal) {
+  if (!promo) return promo;
+  if (mode === 'per_person') {
+    if (promo.pricing_mode === 'per_person') return { ...promo, pricing_mode: 'per_person' };
+    const cur = Number(promo.total_price);
+    const nextTotal = Number.isFinite(cur) && cur > 0 ? round2(cur / 2) : promo.total_price;
+    const inst = Number(promo.installments) || 10;
+    const nextInstAmt = Number.isFinite(Number(nextTotal)) && Number(nextTotal) > 0
+      ? calcInstallment(nextTotal, inst)
+      : promo.installment_amount;
+    return {
+      ...promo,
+      total_price: nextTotal,
+      installments: inst,
+      installment_amount: nextInstAmt,
+      pricing_mode: 'per_person'
+    };
+  }
+
+  if ((promo.pricing_mode || 'total') === 'total') return { ...promo, pricing_mode: 'total' };
+  const cur = Number(promo.total_price);
+  let nextTotal = promo.total_price;
+  if (baseTotal != null && Number.isFinite(baseTotal) && Math.abs(cur - round2(baseTotal / 2)) < 0.02) {
+    nextTotal = baseTotal;
+  } else if (Number.isFinite(cur) && cur > 0) {
+    nextTotal = round2(cur * 2);
+  }
+  const inst = Number(promo.installments) || 10;
+  const nextInstAmt = Number.isFinite(Number(nextTotal)) && Number(nextTotal) > 0
+    ? calcInstallment(nextTotal, inst)
+    : promo.installment_amount;
+  return {
+    ...promo,
+    total_price: nextTotal,
+    installments: inst,
+    installment_amount: nextInstAmt,
+    pricing_mode: 'total'
+  };
+}
+
 // Promoção em branco usada quando o print não pôde ser lido (kind unprocessable).
 const BLANK_PROMOTION = (promo_id) => ({
   promo_id: promo_id || '',
@@ -23,7 +73,7 @@ const BLANK_PROMOTION = (promo_id) => ({
   display_availability: '', nights: '', passengers: '', hotel_name: '', hotel_stars: '',
   hotel_rating_value: '', hotel_rating_text: '', flight_type: 'Direto', airlines: [],
   baggage: ['carry_on'], meal_plan: 'Café da Manhã', total_price: '', installments: '', installment_amount: '',
-  taxes_included: false, customization_text: '', cta_text: '',
+  taxes_included: false, customization_text: '', cta_text: '', pricing_mode: 'total',
 });
 
 const MEAL_OPTIONS = ['Café da Manhã', 'Meia Pensão', 'Pensão Completa'];
@@ -37,6 +87,8 @@ const lowConfCls = "border-amber-400 focus:ring-amber-500 dark:border-amber-500/
 export default function PromocoesTab({ showToast }) {
   const [step, setStep] = useState('upload'); // 'upload' | 'review' | 'result'
   const [loading, setLoading] = useState(false);
+  const [pricingMode, setPricingMode] = useState('total'); // 'total' | 'per_person'
+  const [extractedTotal, setExtractedTotal] = useState(null);
   const [promotion, setPromotion] = useState(null);
   const [meta, setMeta] = useState({ low_confidence_fields: [], validation_warnings: [], agency_commission_detected: null });
   const [printUrl, setPrintUrl] = useState(null);
@@ -66,14 +118,21 @@ export default function PromocoesTab({ showToast }) {
     });
     try {
       const res = await extractPrint(file);
-      setPromotion(res.promotion);
+      const rawTotal = Number(res.promotion?.total_price);
+      const validRawTotal = Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : null;
+      setExtractedTotal(validRawTotal);
+      const basePromo = { ...res.promotion, pricing_mode: 'total' };
+      setPromotion(pricingMode === 'per_person'
+        ? applyPricingModeToPromo(basePromo, 'per_person', validRawTotal)
+        : basePromo);
       setMeta(res._meta || { low_confidence_fields: [], validation_warnings: [], agency_commission_detected: null });
       smartProgress.complete();
       setStep('review');
     } catch (err) {
       if (err.kind === 'unprocessable') {
         // Não conseguiu ler o print: vai para revisão com formulário em branco.
-        setPromotion(BLANK_PROMOTION());
+        setExtractedTotal(null);
+        setPromotion({ ...BLANK_PROMOTION(), pricing_mode: pricingMode });
         setMeta({ low_confidence_fields: [], validation_warnings: [], agency_commission_detected: null });
         smartProgress.complete();
         setStep('review');
@@ -107,14 +166,41 @@ export default function PromocoesTab({ showToast }) {
   };
 
   // ── Field updaters ──────────────────────────────────────────────
-  const setField = (name, value) => setPromotion((p) => ({ ...p, [name]: value }));
+  const setField = (name, value) => setPromotion((p) => {
+    if (!p) return p;
+    const next = { ...p, [name]: value };
+    if (name === 'total_price' || name === 'installments') {
+      const nextTotal = name === 'total_price' ? value : p.total_price;
+      const nextInst = name === 'installments' ? value : p.installments;
+      const calc = calcInstallment(nextTotal, nextInst);
+      if (calc !== '') next.installment_amount = calc;
+    }
+    return next;
+  });
+
+  const handleUseFullExtractedPrice = () => {
+    if (extractedTotal == null) return;
+    setPromotion((p) => {
+      if (!p) return p;
+      const inst = Number(p.installments) || 10;
+      return {
+        ...p,
+        total_price: extractedTotal,
+        installments: inst,
+        installment_amount: calcInstallment(extractedTotal, inst),
+        pricing_mode: 'per_person'
+      };
+    });
+  };
+
   const toggleBaggage = (kind) => setPromotion((p) => {
     const cur = Array.isArray(p.baggage) ? p.baggage : [];
     return { ...p, baggage: cur.includes(kind) ? cur.filter((b) => b !== kind) : [...cur, kind] };
   });
 
   // ── Step 2 → 3: Generate ────────────────────────────────────────
-  const generate = async () => {
+  const generate = async (overridePromo = null) => {
+    const payload = overridePromo || { ...promotion, pricing_mode: pricingMode };
     setLoading(true);
     smartProgress.start({
       title: 'Gerando Arte e Mensagens da Promoção',
@@ -127,11 +213,11 @@ export default function PromocoesTab({ showToast }) {
     });
     try {
       const [msgRes, imgRes] = await Promise.all([
-        renderMessage(promotion),
-        renderImage(promotion, selectedBg),
+        renderMessage(payload),
+        renderImage(payload, selectedBg),
       ]);
       setMessageText(msgRes.message_text || '');
-      setImageUrl(imgRes.image_url || '');
+      setImageUrl(imgRes.image_url ? `${imgRes.image_url}?v=${Date.now()}` : '');
       smartProgress.complete();
       setStep('result');
     } catch (err) {
@@ -142,7 +228,19 @@ export default function PromocoesTab({ showToast }) {
     }
   };
 
-  const regenerate = generate;
+  const handlePricingModeChange = (nextMode) => {
+    if (nextMode === pricingMode || loading) return;
+    setPricingMode(nextMode);
+    if (promotion) {
+      const nextPromo = applyPricingModeToPromo(promotion, nextMode, extractedTotal);
+      setPromotion(nextPromo);
+      if (step === 'result') {
+        generate(nextPromo);
+      }
+    }
+  };
+
+  const regenerate = () => generate();
 
   const copyMessage = async () => {
     try {
@@ -161,14 +259,17 @@ export default function PromocoesTab({ showToast }) {
       const parc = promotion?.installments && promotion?.installment_amount
         ? `em até ${promotion.installments}x de ${fmtBRL(promotion.installment_amount)}`
         : '';
-      const precoStr = total ? `A partir de ${total} ${parc}` : '';
+      const perPersonLabel = pricingMode === 'per_person' ? ' por pessoa' : '';
+      const precoStr = total ? `A partir de ${total}${perPersonLabel} ${parc}` : '';
+      const footnoteBlock = pricingMode === 'per_person' ? `\n📌 ${PER_PERSON_FOOTNOTE}\n` : '';
 
       const caption = `✈️ PROMOÇÃO IMPERDÍVEL PARA ${dest.toUpperCase()}! 🌴🌍\n\n` +
         (orig ? `📍 ${orig}\n` : '') +
         (precoStr ? `💰 ${precoStr.trim()}\n` : '') +
         (promotion?.travel_month_label ? `📅 Período: ${promotion.travel_month_label}\n` : '') +
-        `\n✨ Vagas promocionais limitadas! Garanta a sua viagem sem dor de cabeça com todo o suporte da nossa assessoria.\n\n` +
-        `💬 Fale conosco agora mesmo pelo link da bio ou envie um Direct!\n\n` +
+        `\n✨ Vagas promocionais limitadas! Garanta a sua viagem sem dor de cabeça com todo o suporte da nossa assessoria.\n` +
+        footnoteBlock +
+        `\n💬 Fale conosco agora mesmo pelo link da bio ou envie um Direct!\n\n` +
         `#clubedovoo #promocao #passagensaereas #viagens #turismo #viajar #ferias`;
 
       await navigator.clipboard.writeText(caption);
@@ -181,6 +282,7 @@ export default function PromocoesTab({ showToast }) {
   const reset = () => {
     setStep('upload');
     setPromotion(null);
+    setExtractedTotal(null);
     setMeta({ low_confidence_fields: [], validation_warnings: [], agency_commission_detected: null });
     setPrintUrl(null);
     setMessageText('');
@@ -191,7 +293,38 @@ export default function PromocoesTab({ showToast }) {
 
   return (
     <div className="max-w-5xl mx-auto">
-      <div className="flex justify-end mb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div
+          role="group"
+          aria-label="Modo de preço da promoção"
+          className="inline-flex items-center p-1 rounded-xl bg-white border border-slate-200 dark:bg-slate-800/60 dark:border-slate-700 shadow-sm"
+        >
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => handlePricingModeChange('total')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] md:min-h-0 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer disabled:opacity-50 ${
+              pricingMode === 'total'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" /> Para 2 pessoas
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => handlePricingModeChange('per_person')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] md:min-h-0 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer disabled:opacity-50 ${
+              pricingMode === 'per_person'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+            }`}
+          >
+            <User className="w-3.5 h-3.5" /> Por pessoa
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={() => setBankOpen(true)}
@@ -219,18 +352,22 @@ export default function PromocoesTab({ showToast }) {
           printUrl={printUrl}
           loading={loading}
           lowConf={lowConf}
+          pricingMode={pricingMode}
+          extractedTotal={extractedTotal}
+          onUseFullExtractedPrice={handleUseFullExtractedPrice}
           setField={setField}
           toggleBaggage={toggleBaggage}
           selectedBg={selectedBg}
           onSelectBg={setSelectedBg}
           showToast={showToast}
           onBack={reset}
-          onGenerate={generate}
+          onGenerate={() => generate()}
         />
       )}
 
       {step === 'result' && (
         <ResultStep
+          pricingMode={pricingMode}
           imageUrl={imageUrl}
           messageText={messageText}
           loading={loading}
@@ -344,7 +481,7 @@ function UploadStep({ loading, fileInputRef, onSelect, onDrop }) {
 }
 
 // ── Step 2: Review ────────────────────────────────────────────────
-function ReviewStep({ promotion, meta, printUrl, loading, lowConf, setField, toggleBaggage, selectedBg, onSelectBg, showToast, onBack, onGenerate }) {
+function ReviewStep({ promotion, meta, printUrl, loading, lowConf, pricingMode, extractedTotal, onUseFullExtractedPrice, setField, toggleBaggage, selectedBg, onSelectBg, showToast, onBack, onGenerate }) {
   const warnings = meta.validation_warnings || [];
   const commission = meta.agency_commission_detected;
 
@@ -465,7 +602,7 @@ function ReviewStep({ promotion, meta, printUrl, loading, lowConf, setField, tog
           <div className="border-t border-slate-200 dark:border-slate-700/50 pt-4">
             <p className="text-xs text-slate-400 dark:text-slate-500 uppercase tracking-wider font-semibold mb-3">Preço & Chamada</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <Field label="Preço total (R$)" name="total_price" lowConf={lowConf}>
+              <Field label={pricingMode === 'per_person' ? 'Preço por pessoa (R$)' : 'Preço total (R$)'} name="total_price" lowConf={lowConf}>
                 <input type="number" step="0.01" className={`${inputCls} ${lowConf('total_price') ? lowConfCls : ''}`} value={promotion.total_price ?? ''} onChange={(e) => setField('total_price', e.target.value)} />
               </Field>
               <Field label="Parcelas" name="installments" lowConf={lowConf}>
@@ -475,6 +612,29 @@ function ReviewStep({ promotion, meta, printUrl, loading, lowConf, setField, tog
                 <input type="number" step="0.01" className={`${inputCls} ${lowConf('installment_amount') ? lowConfCls : ''}`} value={promotion.installment_amount ?? ''} onChange={(e) => setField('installment_amount', e.target.value)} />
               </Field>
             </div>
+            {pricingMode === 'per_person' && (
+              <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/70 dark:border-indigo-500/30 dark:bg-indigo-500/10 p-3 text-xs text-indigo-800 dark:text-indigo-200 space-y-1">
+                {extractedTotal != null && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Base do print (2 pessoas): <strong>{fmtBRL(extractedTotal)}</strong> ÷ 2 = <strong>{fmtBRL(round2(extractedTotal / 2))}</strong> por pessoa.
+                    </span>
+                    {Number(promotion.total_price) !== extractedTotal && (
+                      <button
+                        type="button"
+                        onClick={onUseFullExtractedPrice}
+                        className="font-semibold underline hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer"
+                      >
+                        Usar valor integral do print
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="text-[11px] opacity-85">
+                  Rodapé incluído na arte e nas mensagens: <em>*{PER_PERSON_FOOTNOTE}</em>
+                </div>
+              </div>
+            )}
             <div className="mt-4">
               <Field label="Personalize (texto)" name="customization_text" lowConf={lowConf}>
                 <input className={inputCls} value={promotion.customization_text ?? ''} onChange={(e) => setField('customization_text', e.target.value)} placeholder="Precisa de outras datas ou roteiro? Fale conosco!" />
@@ -536,7 +696,7 @@ function Field({ label, name, lowConf, children }) {
 }
 
 // ── Step 3: Result ────────────────────────────────────────────────
-function ResultStep({ imageUrl, messageText, loading, onCopy, onCopyInstagram, onRegenerate, onReset }) {
+function ResultStep({ pricingMode, imageUrl, messageText, loading, onCopy, onCopyInstagram, onRegenerate, onReset }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* Generated art */}
@@ -551,7 +711,7 @@ function ResultStep({ imageUrl, messageText, loading, onCopy, onCopyInstagram, o
         )}
         <a
           href={imageUrl}
-          download="promocao.png"
+          download={pricingMode === 'per_person' ? 'promocao-por-pessoa.png' : 'promocao.png'}
           className="mt-4 w-full flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] md:min-h-0 text-sm font-medium text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 dark:text-slate-200 dark:hover:text-white dark:bg-slate-800 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
         >
           <Download className="w-4 h-4" /> Baixar imagem

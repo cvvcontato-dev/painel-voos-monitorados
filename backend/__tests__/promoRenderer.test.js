@@ -44,6 +44,19 @@ test('fillTemplate resolves all tokens and renders core content', () => {
   expect(html).toContain('MACEIÓ');
   expect(html).toContain('SAINDO DE SALVADOR');
   expect(html).toContain('R$ 374,70');
+  expect(html).toContain('2 PESSOAS');
+  expect(html).not.toContain('Valor por pessoa com base em 2 adultos em quarto duplo.');
+});
+
+test('fillTemplate renders per_person mode with POR PESSOA*, VALOR POR PESSOA* and footnote', () => {
+  const html = fillTemplate({ ...promo, pricing_mode: 'per_person', total_price: 1873.5, installment_amount: 187.35 }, null);
+  expect(html).not.toContain('{{');
+  expect(html).toContain('card--per-person');
+  expect(html).toContain('6 NOITES | AGOSTO (SOB CONSULTA) | POR PESSOA*');
+  expect(html).toContain('VALOR POR PESSOA*');
+  expect(html).toContain('R$ 187,35');
+  expect(html).toContain('*Valor por pessoa com base em 2 adultos em quarto duplo.');
+  expect(html).not.toContain('2 PESSOAS');
 });
 
 // fillTemplate only reads customer-facing fields (never _meta), so the commission

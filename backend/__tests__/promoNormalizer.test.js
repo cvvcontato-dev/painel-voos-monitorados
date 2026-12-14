@@ -65,3 +65,9 @@ test('keeps display_availability without parens when no note', () => {
   const out = normalize({ start_date: '2026-08-01', end_date: '2026-08-07' });
   expect(out.display_availability).toBe('Agosto');
 });
+
+test('defaults pricing_mode to total and preserves per_person', () => {
+  expect(normalize({}).pricing_mode).toBe('total');
+  expect(normalize({ pricing_mode: 'anything_else' }).pricing_mode).toBe('total');
+  expect(normalize({ pricing_mode: 'per_person' }).pricing_mode).toBe('per_person');
+});

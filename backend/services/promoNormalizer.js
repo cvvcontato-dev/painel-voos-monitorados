@@ -48,6 +48,7 @@ function flagFromCountryCode(cc) {
 const DEFAULT_CTA = 'Garanta já sua viagem inesquecível!';
 const DEFAULT_CUSTOMIZATION = 'Precisa de outras datas ou roteiro? Fale conosco!';
 const DEFAULT_MEAL = 'Café da Manhã';
+const PER_PERSON_FOOTNOTE = 'Valor por pessoa com base em 2 adultos em quarto duplo.';
 
 // Um nome de cidade válido não é um código IATA (3 letras maiúsculas).
 function looksLikeAirportCode(s) {
@@ -105,11 +106,12 @@ function normalize(raw = {}) {
   out.destination_country = raw.destination_country || (cc === 'BR' ? 'Brasil' : raw.destination_country) || 'Brasil';
   out.destination_country_code = cc;
   out.destination_flag = flagFromCountryCode(cc) || '🇧🇷';
+  out.pricing_mode = raw.pricing_mode === 'per_person' ? 'per_person' : 'total';
 
   return out;
 }
 
 module.exports = {
   normalize, cityFromCode, monthLabel, nightsBetween, normalizeBaggage,
-  flagFromCountryCode, AIRPORTS, DEFAULT_CTA, DEFAULT_CUSTOMIZATION, DEFAULT_MEAL
+  flagFromCountryCode, AIRPORTS, DEFAULT_CTA, DEFAULT_CUSTOMIZATION, DEFAULT_MEAL, PER_PERSON_FOOTNOTE
 };

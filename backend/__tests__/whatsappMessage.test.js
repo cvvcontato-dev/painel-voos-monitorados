@@ -48,3 +48,22 @@ test('international destination uses the destination country flag', () => {
   expect(msg).toContain('📍 *Destino:* Aruba-Aruba');
   expect(msg).toContain('✈️ *Voo:* Com paradas (GOL - Incluso bagagem de mão e bagagem despachada)');
 });
+
+test('renders per_person mode with por pessoa labels and footnote', () => {
+  const perPerson = normalize({
+    origin_code: 'SSA', origin_city: 'Salvador',
+    destination_city: 'Porto Seguro', destination_country: 'Brasil', destination_country_code: 'BR',
+    travel_month_label: 'Setembro', availability_note: 'sob consulta', nights: 7, passengers: 2,
+    flight_type: 'Direto', airlines: ['GOL'], baggage: ['carry_on'],
+    hotel_name: 'Rede Andrade Terra Brasil', hotel_stars: 3, hotel_rating_value: 8.1, hotel_rating_text: 'Muito bom',
+    meal_plan: 'Café da Manhã', installments: 10, installment_amount: 120.55, total_price: 1205.50,
+    pricing_mode: 'per_person', _meta: { agency_commission_detected: 227 }
+  });
+  const msg = buildMessage(perPerson);
+  expect(msg).toContain('👤 *Valor:* Por pessoa (base 2 adultos em quarto duplo)');
+  expect(msg).toContain('💳 *Pagamento:* 10x de R$ 120,55 (sem juros) por pessoa');
+  expect(msg).toContain('💰 *Valor total por pessoa:* R$ 1205,50 (taxas inclusas)');
+  expect(msg).toContain('📌 _Valor por pessoa com base em 2 adultos em quarto duplo._');
+  expect(msg).not.toContain('2 pessoas:*');
+  expect(msg).not.toContain('227');
+});
