@@ -97,6 +97,11 @@ export default function PromocoesTab({ showToast }) {
   const [selectedBg, setSelectedBg] = useState(null);
   const [bankOpen, setBankOpen] = useState(false);
   const fileInputRef = useRef(null);
+  const pricingModeRef = useRef(pricingMode);
+  pricingModeRef.current = pricingMode;
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
+  const handleFileRef = useRef(null);
   const smartProgress = useSmartProgress();
 
   const lowConf = (name) => (meta.low_confidence_fields || []).includes(name);
@@ -118,11 +123,12 @@ export default function PromocoesTab({ showToast }) {
     });
     try {
       const res = await extractPrint(file);
+      const activeMode = pricingModeRef.current;
       const rawTotal = Number(res.promotion?.total_price);
       const validRawTotal = Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : null;
       setExtractedTotal(validRawTotal);
       const basePromo = { ...res.promotion, pricing_mode: 'total' };
-      setPromotion(pricingMode === 'per_person'
+      setPromotion(activeMode === 'per_person'
         ? applyPricingModeToPromo(basePromo, 'per_person', validRawTotal)
         : basePromo);
       setMeta(res._meta || { low_confidence_fields: [], validation_warnings: [], agency_commission_detected: null });
@@ -131,8 +137,9 @@ export default function PromocoesTab({ showToast }) {
     } catch (err) {
       if (err.kind === 'unprocessable') {
         // Não conseguiu ler o print: vai para revisão com formulário em branco.
+        const activeMode = pricingModeRef.current;
         setExtractedTotal(null);
-        setPromotion({ ...BLANK_PROMOTION(), pricing_mode: pricingMode });
+        setPromotion({ ...BLANK_PROMOTION(), pricing_mode: activeMode });
         setMeta({ low_confidence_fields: [], validation_warnings: [], agency_commission_detected: null });
         smartProgress.complete();
         setStep('review');
@@ -145,16 +152,18 @@ export default function PromocoesTab({ showToast }) {
       setLoading(false);
     }
   };
+  handleFileRef.current = handleFile;
 
   // Ctrl+V no passo de upload: aceita imagem da área de transferência (print → cola direto)
   useEffect(() => {
     if (step !== 'upload') return;
     const onPaste = (e) => {
+      if (loadingRef.current) return;
       const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith('image/'));
       if (!item) return;                 // não é imagem — deixa o paste normal seguir
       e.preventDefault();
       const file = item.getAsFile();
-      if (file) handleFile(file);
+      if (file) handleFileRef.current?.(file);
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
@@ -188,6 +197,22 @@ export default function PromocoesTab({ showToast }) {
         total_price: extractedTotal,
         installments: inst,
         installment_amount: calcInstallment(extractedTotal, inst),
+        pricing_mode: 'per_person'
+      };
+    });
+  };
+
+  const handleUseHalfExtractedPrice = () => {
+    if (extractedTotal == null) return;
+    setPromotion((p) => {
+      if (!p) return p;
+      const halfTotal = round2(extractedTotal / 2);
+      const inst = Number(p.installments) || 10;
+      return {
+        ...p,
+        total_price: halfTotal,
+        installments: inst,
+        installment_amount: calcInstallment(halfTotal, inst),
         pricing_mode: 'per_person'
       };
     });
@@ -355,6 +380,7 @@ export default function PromocoesTab({ showToast }) {
           pricingMode={pricingMode}
           extractedTotal={extractedTotal}
           onUseFullExtractedPrice={handleUseFullExtractedPrice}
+          onUseHalfExtractedPrice={handleUseHalfExtractedPrice}
           setField={setField}
           toggleBaggage={toggleBaggage}
           selectedBg={selectedBg}
@@ -481,7 +507,7 @@ function UploadStep({ loading, fileInputRef, onSelect, onDrop }) {
 }
 
 // ── Step 2: Review ────────────────────────────────────────────────
-function ReviewStep({ promotion, meta, printUrl, loading, lowConf, pricingMode, extractedTotal, onUseFullExtractedPrice, setField, toggleBaggage, selectedBg, onSelectBg, showToast, onBack, onGenerate }) {
+function ReviewStep({ promotion, meta, printUrl, loading, lowConf, pricingMode, extractedTotal, onUseFullExtractedPrice, onUseHalfExtractedPrice, setField, toggleBaggage, selectedBg, onSelectBg, showToast, onBack, onGenerate }) {
   const warnings = meta.validation_warnings || [];
   const commission = meta.agency_commission_detected;
 
@@ -619,15 +645,26 @@ function ReviewStep({ promotion, meta, printUrl, loading, lowConf, pricingMode, 
                     <span>
                       Base do print (2 pessoas): <strong>{fmtBRL(extractedTotal)}</strong> ÷ 2 = <strong>{fmtBRL(round2(extractedTotal / 2))}</strong> por pessoa.
                     </span>
-                    {Number(promotion.total_price) !== extractedTotal && (
-                      <button
-                        type="button"
-                        onClick={onUseFullExtractedPrice}
-                        className="font-semibold underline hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer"
-                      >
-                        Usar valor integral do print
-                      </button>
-                    )}
+                    <div className="flex items-center gap-3">
+                      {Math.abs(Number(promotion.total_price) - round2(extractedTotal / 2)) >= 0.02 && (
+                        <button
+                          type="button"
+                          onClick={onUseHalfExtractedPrice}
+                          className="font-semibold underline hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer"
+                        >
+                          Aplicar ÷ 2
+                        </button>
+                      )}
+                      {Number(promotion.total_price) !== extractedTotal && (
+                        <button
+                          type="button"
+                          onClick={onUseFullExtractedPrice}
+                          className="font-semibold underline hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer"
+                        >
+                          Usar valor integral do print
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
                 <div className="text-[11px] opacity-85">
